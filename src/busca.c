@@ -28,6 +28,7 @@
 // no maximo 5+6 toques e ~5 em media.
 #include "menu.h"
 #include "busca.h"
+#include "buscadescobrir.h"
 extern __attribute__((weak)) void farolsinal_uso_limpar_alvo(const CatItem *ci);
 #include "posterprov.h"
 #include "idioma.h"
@@ -131,8 +132,14 @@ static int buSoSistema(void) { return st_teclado_so_sistema(); }
 // ...e na TV: sem a grade, o campo sobe ao topo, no meio, e os resultados (ou a
 // tela vazia) usam a largura toda por baixo dele. "Do app"/Automatico: igual a antes.
 static int buCampoTopo(void) { return buSoSistema() && !buTelefone(); }
+// TV com a grade do app (como o Nuvio TV oficial): campo no topo com a bussola
+// a esquerda, resultados no meio e o teclado largo, em fileiras QWERTY, embaixo.
+static int buTecladoLargo(void) {
+  return !BU_DESKTOP && !layout_desktop_ativo() && !buTelefone() && !buRetrato() &&
+         !buTecladoNativo() && !buSoSistema();
+}
 static int buResultadosPagina(void);
-static int buUmaColuna(void) { return layout_desktop_ativo() || buRetrato() || buTecladoNativo() || buCampoTopo(); }
+static int buUmaColuna(void) { return layout_desktop_ativo() || buRetrato() || buTecladoNativo() || buCampoTopo() || buTecladoLargo(); }
 // .tpk (6+) com a grade do app (Automatico/"Do app"): o campo vira alvo de foco
 // e Esquerda/Direita andam o cursor do texto; Direita no fim segue ao
 // microfone e ao celular. Letras, espaco e apagar valem no cursor.
@@ -164,13 +171,20 @@ static float buTopoEsq(void) {
 #define BU_TECLA_W     (buTelefone() ? 66.0f : 72.0f)
 #define BU_TECLA_GAP   10.0f
 #define BU_KB_COLS      6
+#define BU_KB_COLS_MAX 16   // teclas por fileira no teclado largo (letras + a de acao)
+#define BU_KBL_TECLA_H 46.0f
+#define BU_KBL_GAP      8.0f
+#define BU_KBL_PAD     14.0f
+#define BU_KBL_MAX_W 1280.0f   // largura maxima do teclado largo, centrado
+#define BU_KBL_RAIO    12.0f
 // FILEIRAS DE TECLAS DE LETRA, no maximo (o layout latino usa 6; o cirilico, 7)
 // mais a de baixo (espaco/apagar/limpar/layout). O numero vivo e kbFil.
 #define BU_KB_MAX_FIL   8
 #define BU_KB_PASSO   (BU_TECLA_W + BU_TECLA_GAP)
 #define BU_KB_W       (BU_KB_COLS * BU_TECLA_W + (BU_KB_COLS - 1) * BU_TECLA_GAP)
 #define BU_KB_X       buX()
-#define BU_KB_Y       (buTopoEsq() + BU_CAMPO_H + BU_ILHA_GAP)   // topo da ilha do teclado
+#define BU_KB_Y       buKbY()   // topo da ilha do teclado
+static float buKbY(void);
 #define BU_TECLA_RAIO   20.0f
 #define BU_MAX_CONSULTA 48
 
@@ -178,7 +192,8 @@ static float buTopoEsq(void) {
 #define BU_RES_X       (buUmaColuna() ? buX() : buX() + ANC(520.0f + BU_COL_GAP))
 #define BU_RES_Y       buResY()
 #define BU_DIR         buDir()
-#define BU_RES_AREA_H  (NV_TELA_H - 48.0f - BU_RES_Y)
+#define BU_RES_AREA_H  buResAreaH()
+static float buResAreaH(void);
 // 32 fixas, e nao FOCUS_MAX_FILEIRAS: aquele teto subiu para a grade da
 // Biblioteca caber inteira, e a busca nao precisa de mais fileiras por isso.
 #define BU_MAX_FILEIRAS 32
@@ -252,7 +267,7 @@ static int nFil = 0;
 static int sair = 0;
 static int pediuRelogio;
 static int pedido = -1;             // indice de catalogo escolhido, -1 = nenhum
-static float animTecla[BU_KB_MAX_FIL + 1][BU_KB_COLS];
+static float animTecla[BU_KB_MAX_FIL + 1][BU_KB_COLS_MAX];
 static float animRes[BU_MAX_FILEIRAS][BU_MAX_POR_FIL];
 // Arte chegando e luz do foco, as mesmas da home (revela.h).
 static RevelaArte  revRes[BU_MAX_FILEIRAS][BU_MAX_POR_FIL];
@@ -347,10 +362,44 @@ static int  kbFil = 6;                     // fileiras de letra do layout ativo
 static int  kbTemLayout;                   // a tecla de layout aparece?
 static int  pagSim;                        // 1 = pagina de acentos e sinais (?!#)
 static int  KB_COLUNAS[BU_KB_MAX_FIL + 1] = { 6, 6, 6, 6, 6, 6, 3 };
+static int  kbLargo;                       // o layout montado e o largo?
+static int  kbPorFil = BU_KB_COLS;         // letras por fileira do layout montado
+// Teclado largo: numeros em cima e QWERTY, quatro fileiras de dez.
+static const char QWERTY[] = "1234567890qwertyuiopasdfghjkl'zxcvbnm,.-";
+// Acao de cada tecla. Na grade de 6 a fileira de baixo segue a ordem antiga
+// (espaco, apagar, limpar, ?!#, layout); no teclado largo as acoes ficam no fim
+// de cada fileira de letras e o espaco embaixo.
+enum { KB_LETRA = -1, KB_ESPACO, KB_APAGAR, KB_LIMPAR, KB_PAGINA, KB_LAYOUT, KB_BUSCAR };
+static int kbIdx(int f, int c) { return f * kbPorFil + c; }
+static int kbAcao(int f, int c) {
+  if (f < kbFil) {
+    if (!kbLargo || c < KB_COLUNAS[f] - 1) return KB_LETRA;
+    return f == 0 ? KB_APAGAR : f == 1 ? KB_BUSCAR : f == kbFil - 1 ? KB_PAGINA : KB_LIMPAR;
+  }
+  if (kbLargo) return (KB_COLUNAS[kbFil] == 2 && c == 0) ? KB_LAYOUT : KB_ESPACO;
+  return c;
+}
+static float buKbLargoH(void) {
+  int l = kbFil + 1;
+  return 2.0f * BU_KBL_PAD + l * BU_KBL_TECLA_H + (l - 1) * BU_KBL_GAP;
+}
+static float buKbLargoW(void) { return fminf(buDir() - buX(), BU_KBL_MAX_W); }
+static float buKbLargoX(void) { return (buX() + buDir() - buKbLargoW()) * 0.5f; }
+static float buKbY(void) {
+  if (kbLargo) return NV_TELA_H - 28.0f - buKbLargoH();
+  return buTopoEsq() + BU_CAMPO_H + BU_ILHA_GAP;
+}
+// Com o teclado largo a mostra, os resultados param acima dele (o recorte e os
+// alvos do ponteiro usam esta altura).
+static float buResAreaH(void) {
+  float fim = NV_TELA_H - 48.0f;
+  if (kbLargo && painel == 0 && buCampoVisivel()) fim = buKbY() - 40.0f;
+  return fim - BU_RES_Y;
+}
 static float buResY(void) {
   if (BU_DESKTOP) return 520.0f/3;   // below the typed field
   if (buResultadosPagina()) return buTopoEsq();
-  if (buTecladoNativo() || buCampoTopo()) return buTopoEsq() + BU_CAMPO_H + 44.0f;
+  if (buTecladoNativo() || buCampoTopo() || buTecladoLargo()) return buTopoEsq() + BU_CAMPO_H + 44.0f;
   if (!buRetrato()) return ANC(64.0f);
   return BU_KB_Y + 2.0f * BU_KB_PAD + (kbFil + 1) * BU_TECLA_W
        + kbFil * BU_TECLA_GAP + 92.0f;
@@ -382,7 +431,16 @@ static void kbMontar(void) {
   int r, resto;
   kbTemLayout = idiomaCirilico();
   if (!kbTemLayout) layoutCir = 0;
-  kbCarregar(pagSim ? SIMBOLOS : layoutCir ? LAYOUT_CIRILICO : teclado_alfabeto());
+  kbLargo = buTecladoLargo();
+  kbCarregar(pagSim ? SIMBOLOS : layoutCir ? LAYOUT_CIRILICO : kbLargo ? QWERTY : teclado_alfabeto());
+  if (kbLargo) {   // quatro fileiras: a tecla de acao de cada uma fica no fim
+    kbPorFil = (kbN + 3) / 4;
+    kbFil = (kbN + kbPorFil - 1) / kbPorFil;
+    for (r = 0; r < kbFil; r++) KB_COLUNAS[r] = (r == kbFil - 1 ? kbN - r * kbPorFil : kbPorFil) + 1;
+    KB_COLUNAS[kbFil] = kbTemLayout && !pagSim ? 2 : 1;
+    return;
+  }
+  kbPorFil = BU_KB_COLS;
   kbFil = (kbN + BU_KB_COLS - 1) / BU_KB_COLS;
   resto = kbN - (kbFil - 1) * BU_KB_COLS;
   for (r = 0; r < kbFil; r++) KB_COLUNAS[r] = (r == kbFil - 1) ? resto : BU_KB_COLS;
@@ -798,6 +856,7 @@ static void registrarConsulta(void) {
   if (nConsulta >= 2 && nFil > 0) buscasrec_registrar(consulta);
 }
 
+static int buCelDisponivel(void);
 static int recentesVisiveis(void) { return nConsulta == 0 && buscasrec_n() > 0; }
 // Resultados DE VERDADE (e nao as sugestoes do campo vazio).
 static int temResultados(void) { return !sugestao && nFil > 0; }
@@ -812,8 +871,10 @@ static void recentesAjustarFoco(void) {
 // Entrar na lista vindo do teclado: a pilula da linha mais proxima, na altura,
 // da tecla em foco — a mesma continuidade que a ponte teclado->resultados tem.
 // Sem geometria ainda (primeiro quadro), a primeira pilula.
+static GfxRect retanguloTecla(int fileira, int coluna);
 static void recentesEntrar(void) {
-  float ky = BU_KB_Y + BU_KB_PAD + focoKb.fileira * BU_KB_PASSO + BU_TECLA_W * 0.5f;
+  GfxRect tf = retanguloTecla(focoKb.fileira, focoKb.coluna);
+  float ky = tf.y + tf.h * 0.5f;
   float melhor = 1e9f;
   int i;
   painel = 2;
@@ -850,6 +911,13 @@ static int recentesVertical(int dy) {
     if (c >= fil[0].n) c = fil[0].n - 1;
     painel = 1; focoRes.fileira = 0; focoRes.coluna = c;
     return 1;
+  } else if (dy < 0 && buTecladoLargo()) {   // campo em cima: o primeiro alvo dele
+    painel = 0;
+    campoFoco = (st_ime_disponivel() || buCursorApp()) ? 1 : st_voz_disponivel() ? 2
+              : buCelDisponivel() ? 3 : 4;
+    return 1;
+  } else if (dy > 0 && buTecladoLargo()) {   // teclado embaixo
+    painel = 0; campoFoco = 0; return 1;
   } else if (dy < 0 && (buTecladoNativo() || buCampoTopo())) {   // o campo esta em cima
     painel = 0; campoFoco = 1; return 1;
   } else if (dy < 0 && !ajustes_menu_topo()) { pediuRelogio = 1; return 1; }
@@ -923,59 +991,13 @@ static int buCelDisponivel(void) {
 #endif
 }
 
-// DESCOBRIR (botao da bussola no fim do campo): Tipo + Catalogo dos addons
-// ativos, como o Discover do Nuvio TV. OK entrega o catalogo ao app, que abre a
-// grade "Ver tudo"; o Genero ja mora la (o chip de genero da grade).
-#define DSC_MAX 96
+// DESCOBRIR: o botao da bussola no fim do campo abre a pagina de
+// buscadescobrir.c (Tipo, Catalogo e Genero sobre a grade).
 static int buDescobrirVisivel(void) { return !BU_DESKTOP && !buTelefone(); }
-static DescCatalogo dscCat[DSC_MAX], dscPedido;
-static int dscAberto, dscTipo, dscFoco, dscPrim, dscN, dscTemPedido;
-static float dscAnim, animDsc;
-static Uint32 dscRecarregaEm;
-static void dscCarregar(void) {
-  dscN = desc_catalogos_listar(dscTipo ? "series" : "movie", dscCat, DSC_MAX);
-  if (dscFoco >= dscN) dscFoco = dscN - 1;
-  if (dscFoco < 0) dscFoco = 0;
-  dscRecarregaEm = SDL_GetTicks() + 500u;
-}
-static void dscAbrir(void) {
-  st_fechar(ST_BUSCA);
-  dscAberto = 1; dscFoco = dscPrim = 0;
-  dscCarregar();
-}
-static void dscEscolher(int i) {
-  if (i < 0 || i >= dscN) return;
-  dscPedido = dscCat[i];
-  dscTemPedido = 1;
-  dscAberto = 0;
-}
-static void dscPonteiroFoco(int a, int b) { (void)b; dscFoco = a; }
-static void dscPonteiroAbrir(int a, int b) { (void)b; dscEscolher(a); }
-static void dscPonteiroTipo(int a, int b) {
-  (void)b;
-  if (dscTipo != a) { dscTipo = a; dscFoco = dscPrim = 0; dscCarregar(); }
-}
-static void dscEvento(const SDL_Event *e) {
-  if (e->type != SDL_KEYDOWN) return;
-  switch (e->key.keysym.sym) {
-    case SDLK_AC_BACK: case SDLK_ESCAPE: case SDLK_BACKSPACE: dscAberto = 0; break;
-    case SDLK_LEFT: case SDLK_RIGHT:
-      dscTipo = !dscTipo; dscFoco = dscPrim = 0; dscCarregar(); break;
-    case SDLK_UP: if (dscFoco > 0) dscFoco--; break;
-    case SDLK_DOWN: if (dscFoco + 1 < dscN) dscFoco++; break;
-    case SDLK_RETURN: case SDLK_KP_ENTER: if (!e->key.repeat) dscEscolher(dscFoco); break;
-    default: break;
-  }
-}
-int busca_pediu_catalogo(DescCatalogo *out) {
-  if (!dscTemPedido) return 0;
-  dscTemPedido = 0;
-  if (out) *out = dscPedido;
-  return 1;
-}
+static float animDsc;
 
 static void campoOk(void) {
-  if (campoFoco == 4) { dscAbrir(); return; }
+  if (campoFoco == 4) { st_fechar(ST_BUSCA); bdesc_abrir(); return; }
   if (campoFoco == 3) {
     CompDispositivo disps[COMP_MAX_DISPOSITIVOS];
     st_fechar(ST_BUSCA);
@@ -1038,26 +1060,32 @@ static void ponteiroRecente(int i, int b) {
   painel = 2; focoRec = i;
 }
 
+static void irResultadosDoTeclado(void);
 static void aplicarTecla(void) {
-  if (focoKb.fileira < kbFil) {
-    int k = focoKb.fileira * BU_KB_COLS + focoKb.coluna;
+  int acao = kbAcao(focoKb.fileira, focoKb.coluna);
+  if (acao == KB_LETRA) {
+    int k = kbIdx(focoKb.fileira, focoKb.coluna);
     if (k < kbN) campoAcrescentar(kbTeclas[k]);
-  } else if (focoKb.coluna == 0) {
+  } else if (acao == KB_ESPACO) {
     // espaco no comeco nao entra: nao muda o filtro e so acumula lixo no campo
     if (nConsulta > 0 && cursorApp != 0) campoAcrescentar(" ");
-  } else if (focoKb.coluna == 1) {
+  } else if (acao == KB_APAGAR) {
     campoApagar();
-  } else if (focoKb.coluna == 2) {
+  } else if (acao == KB_LIMPAR) {
     registrarConsulta();
     nConsulta = 0; cursorApp = -1;
+  } else if (acao == KB_BUSCAR) {
+    irResultadosDoTeclado();
+    return;
   } else {
-    // Troca de pagina (?!#/abc, coluna 3) ou de layout (cirilico, coluna 4):
-    // a tecla de troca continua no mesmo lugar da fileira de baixo.
-    int col = focoKb.coluna;
-    if (col == 3) pagSim = !pagSim; else { layoutCir = !layoutCir; pagSim = 0; }
+    // Troca de pagina (?!#/abc) ou de layout (cirilico): o foco continua na
+    // tecla de troca, que nao muda de lugar.
+    if (acao == KB_PAGINA) pagSim = !pagSim; else { layoutCir = !layoutCir; pagSim = 0; }
     kbMontar();
     focus_iniciar(&focoKb, kbFil + 1, KB_COLUNAS);
-    focoKb.fileira = kbFil; focoKb.coluna = col == 3 ? 3 : 4;
+    if (kbLargo && acao == KB_PAGINA) { focoKb.fileira = kbFil - 1; focoKb.coluna = KB_COLUNAS[kbFil - 1] - 1; }
+    else if (kbLargo) { focoKb.fileira = kbFil; focoKb.coluna = 0; }
+    else { focoKb.fileira = kbFil; focoKb.coluna = acao == KB_PAGINA ? 3 : 4; }
     memset(animTecla, 0, sizeof animTecla);
     return;
   }
@@ -1067,6 +1095,20 @@ static void aplicarTecla(void) {
 
 static GfxRect retanguloTecla(int fileira, int coluna) {
   GfxRect r;
+  if (kbLargo) {
+    // Letras de u, a tecla de acao com 2u no fim; o espaco no meio da de baixo
+    // e o layout (cirilico) a esquerda dele.
+    float x0 = buKbLargoX() + BU_KBL_PAD, w = buKbLargoW() - 2.0f * BU_KBL_PAD;
+    float u = (w - kbPorFil * BU_KBL_GAP) / (float)(kbPorFil + 2);
+    int acao = kbAcao(fileira, coluna);
+    r.y = buKbY() + BU_KBL_PAD + fileira * (BU_KBL_TECLA_H + BU_KBL_GAP);
+    r.h = BU_KBL_TECLA_H;
+    if (acao == KB_LETRA) { r.x = x0 + coluna * (u + BU_KBL_GAP); r.w = u; }
+    else if (fileira < kbFil) { r.w = 2.0f * u; r.x = x0 + w - r.w; }
+    else if (acao == KB_LAYOUT) { r.x = x0; r.w = 2.0f * u; }
+    else { r.x = x0 + 2.0f * u + BU_KBL_GAP; r.w = w - 2.0f * (2.0f * u + BU_KBL_GAP); }
+    return r;
+  }
   // A grade de teclas fica centrada na ilha (o justify-content:center do mockup).
   float fit = fminf(1.0f, (BU_COL_W - 2.0f * BU_KB_PAD) / BU_KB_W);
   float gx = BU_KB_X + (BU_COL_W - BU_KB_W * fit) * 0.5f;
@@ -1086,8 +1128,8 @@ static GfxRect retanguloTecla(int fileira, int coluna) {
 }
 
 static int moverTecla(int dx,int dy) {
-  GfxRect rects[(BU_KB_MAX_FIL+1)*BU_KB_COLS];
-  int rows[(BU_KB_MAX_FIL+1)*BU_KB_COLS],cols[(BU_KB_MAX_FIL+1)*BU_KB_COLS],n=0,current=-1;
+  GfxRect rects[(BU_KB_MAX_FIL+1)*BU_KB_COLS_MAX];
+  int rows[(BU_KB_MAX_FIL+1)*BU_KB_COLS_MAX],cols[(BU_KB_MAX_FIL+1)*BU_KB_COLS_MAX],n=0,current=-1;
   for(int r=0;r<=kbFil;r++)for(int c=0;c<KB_COLUNAS[r];c++) {
     if(focoKb.fileira==r&&focoKb.coluna==c)current=n;
     rows[n]=r;cols[n]=c;rects[n++]=retanguloTecla(r,c);
@@ -1114,6 +1156,22 @@ static void buInterfaceAtualizar(void) {
 #endif
 }
 
+// O ajuste de teclado ou o modo da tela mudou com a busca aberta: refaz a grade.
+static void kbSincronizar(void) {
+  if (kbLargo == buTecladoLargo()) return;
+  kbMontar();
+  focus_iniciar(&focoKb, kbFil + 1, KB_COLUNAS);
+  memset(animTecla, 0, sizeof animTecla);
+}
+
+// A ponte do teclado para a lista: resultados, ou as buscas recentes com o
+// campo vazio, ou os Populares. Sem nada, o foco fica onde esta.
+static void irResultadosDoTeclado(void) {
+  if (temResultados()) { registrarConsulta(); painel = 1; }
+  else if (recentesVisiveis()) recentesEntrar();
+  else if (nFil > 0) painel = 1;   // Populares
+}
+
 int busca_iniciar(void) {
   buInterfaceAtualizar();
 #ifdef NV_TOUCH_UI
@@ -1136,7 +1194,7 @@ int busca_iniciar(void) {
   focoRec = 0; nRecLayout = 0;
   okPress = okLongo = 0; okDesde = 0;
   campoFoco = buTecladoNativo() ? 1 : 0; animFocoCampo = animMic = animCel = 0.0f;
-  dscAberto = dscTemPedido = 0; dscAnim = animDsc = 0.0f;
+  bdesc_fechar(); animDsc = 0.0f;
 #ifdef NV_TOUCH_UI
   retTec = 0; retFiltro = 0;
 #endif
@@ -1176,6 +1234,7 @@ int busca_pediu_relogio(void) { int v = pediuRelogio; pediuRelogio = 0; return v
 int busca_relogio_navegavel(void) { return !teclado_aberto() && st_estado() == ST_PARADO; }
 
 int busca_pediu_abrir(int *indiceCatalogo) {
+  if (bdesc_pediu_abrir(indiceCatalogo)) return 1;
   if (pedido < 0) return 0;
   if (indiceCatalogo) *indiceCatalogo = pedido;
   if (farolsinal_uso_limpar_alvo) farolsinal_uso_limpar_alvo(NULL);
@@ -1272,8 +1331,9 @@ static int desktopTexto(const SDL_Event *e) {
 static void busca_evento_(const SDL_Event *e) {
   pediuRelogio = 0;
   buInterfaceAtualizar();
+  kbSincronizar();
   if (e->type == SDL_QUIT) { sair = 1; return; }
-  if (dscAberto) { dscEvento(e); return; }
+  if (bdesc_aberta()) { bdesc_evento(e); return; }
 #ifdef NV_TOUCH_UI
   if (buTelefone() && e->type == SDL_KEYDOWN) toqueBuscaRetomarFoco();
 #endif
@@ -1378,18 +1438,26 @@ static void busca_evento_(const SDL_Event *e) {
       // DIREITA anda campo -> Falar -> Celular, o que existir aqui. Com o
       // cursor do teclado do app, antes anda o cursor ate o fim do texto.
       case SDLK_RIGHT:
+        if (campoFoco == 4 && buTecladoLargo()) {   // a bussola fica a esquerda do campo
+          if (st_ime_disponivel() || buCursorApp()) campoFoco = 1;
+          else if (st_voz_disponivel()) campoFoco = 2;
+          else if (buCelDisponivel()) campoFoco = 3;
+          return;
+        }
         if (campoFoco == 1 && buCursorApp() && busca_cursor_mover(consulta, &cursorApp, 1)) return;
         if (campoFoco == 1 && st_voz_disponivel()) campoFoco = 2;
         else if (campoFoco < 3 && buCelDisponivel()) campoFoco = 3;
-        else if (campoFoco < 4 && buDescobrirVisivel()) campoFoco = 4;
+        else if (campoFoco < 4 && buDescobrirVisivel() && !buTecladoLargo()) campoFoco = 4;
         return;
       case SDLK_LEFT:
         // No comeco do texto, segurar ESQUERDA para ali; um novo toque sai.
         if (campoFoco == 1 && buCursorApp() &&
             (busca_cursor_mover(consulta, &cursorApp, -1) || e->key.repeat)) return;
-        if (campoFoco == 4 && buCelDisponivel()) campoFoco = 3;
+        if (campoFoco == 4 && buTecladoLargo()) { registrarConsulta(); sair = 1; }
+        else if (campoFoco == 4 && buCelDisponivel()) campoFoco = 3;
         else if (campoFoco >= 3 && st_voz_disponivel()) campoFoco = 2;
         else if (campoFoco >= 2 && (st_ime_disponivel() || buCursorApp())) campoFoco = 1;
+        else if (buTecladoLargo()) campoFoco = 4;
         else if (campoFoco >= 2) campoFoco = 0;
         else { registrarConsulta(); sair = 1; }
         return;
@@ -1423,11 +1491,7 @@ static void busca_evento_(const SDL_Event *e) {
         // silencio: sem resultado nenhum, o foco fica onde esta.
         // Com o campo vazio a ponte leva as buscas recentes, que ocupam o
         // mesmo lugar das fileiras.
-        if (!moverTecla(1, 0)) {
-          if (temResultados()) { registrarConsulta(); painel = 1; }
-          else if (recentesVisiveis()) recentesEntrar();
-          else if (nFil > 0) painel = 1;   // Populares
-        }
+        if (!moverTecla(1, 0)) irResultadosDoTeclado();
         break;
       // GRADE, e nao fileiras: ver focus_mover_grade. Era daqui que saia o
       // salto para uma letra aleatoria ao subir ou descer no teclado.
@@ -1437,7 +1501,11 @@ static void busca_evento_(const SDL_Event *e) {
         // da Samsung, ou ao celular onde nao ha voz. Sem esses alvos,
         // a primeira fileira abre a barra do topo.
         if (!moverTecla(0, -1)) {
-          if (st_ime_disponivel() || buCursorApp()) campoFoco = 1;
+          // Teclado largo: a lista fica entre o teclado e o campo.
+          if (buTecladoLargo() && (nFil > 0 || recentesVisiveis())) irResultadosDoTeclado();
+          else if (buTecladoLargo()) campoFoco = (st_ime_disponivel() || buCursorApp()) ? 1
+                                   : st_voz_disponivel() ? 2 : buCelDisponivel() ? 3 : 4;
+          else if (st_ime_disponivel() || buCursorApp()) campoFoco = 1;
           else if (st_voz_disponivel()) campoFoco = 2;
           else if (buCelDisponivel()) campoFoco = 3;
           else if (buDescobrirVisivel()) campoFoco = 4;
@@ -1489,10 +1557,18 @@ static void busca_evento_(const SDL_Event *e) {
         recentesAjustarFoco();
       } else if (!moveu && buTecladoNativo()) voltarCampo();
       else if (!moveu && buSoSistema()) { painel = 0; campoFoco = 1; }
+      else if (!moveu && buTecladoLargo()) {
+        painel = 0;
+        campoFoco = (st_ime_disponivel() || buCursorApp()) ? 1 : st_voz_disponivel() ? 2
+                  : buCelDisponivel() ? 3 : 4;
+      }
       else if (!moveu) { if (ajustes_menu_topo()) sair = 1; else pediuRelogio = 1; }
       break;
     }
-    case SDLK_DOWN: focus_mover(&focoRes, 0,  1); break;
+    case SDLK_DOWN:
+      // Teclado largo: abaixo da ultima fileira o teclado volta.
+      if (!focus_mover(&focoRes, 0, 1) && buTecladoLargo()) { painel = 0; campoFoco = 0; }
+      break;
     case SDLK_RETURN: case SDLK_KP_ENTER: abrirResultado(); break;
     default: break;
   }
@@ -1517,7 +1593,7 @@ static float buPasso(void) {
   } else {
     // Campo no topo ("Do sistema"): o mesmo passo da tela de duas colunas, e
     // a largura a mais mostra mais cartazes em vez de abrir vaos entre eles.
-    if (buCampoTopo()) larg -= ANC(520.0f + BU_COL_GAP);
+    if (buCampoTopo() || buTecladoLargo()) larg -= ANC(520.0f + BU_COL_GAP);
     float passo = (larg - 4.0f * 22.0f) / 5.0f + 22.0f;
     return gfx_escala_txt() != 1.0f ? fmaxf(passo, BU_CARTAZ_W + 22.0f) : passo;
   }
@@ -1744,6 +1820,7 @@ static void toqueBuscaRetomarFoco(void) {
 
 static void busca_atualizar_(float dt, Uint32 agora) {
   buInterfaceAtualizar();
+  kbSincronizar();
   // Sem a grade do app (.tpk, Teclado "Do sistema"), o foco do teclado e o campo.
   if (buSoSistema() && painel == 0 && !campoFoco) campoFoco = 1;
   // TECLADO/VOZ DO SISTEMA (sistexto.h): o texto vem inteiro e substitui o campo.
@@ -1843,10 +1920,8 @@ static void busca_atualizar_(float dt, Uint32 agora) {
   animFocoCampo = anim_mola(animFocoCampo, painel == 0 && campoFoco == 1 ? 1.0f : 0.0f, dt, NV_MOLA_FOCO);
   animMic = anim_mola(animMic, painel == 0 && campoFoco == 2 ? 1.0f : 0.0f, dt, NV_MOLA_FOCO);
   animCel = anim_mola(animCel, painel == 0 && campoFoco == 3 ? 1.0f : 0.0f, dt, NV_MOLA_FOCO);
-  animDsc = anim_mola(animDsc, painel == 0 && campoFoco == 4 && !dscAberto ? 1.0f : 0.0f, dt, NV_MOLA_FOCO);
-  dscAnim = anim_politica_reduzida ? (float)dscAberto
-                                      : anim_mola(dscAnim, dscAberto ? 1.0f : 0.0f, dt, NV_MOLA_FOCO);
-  if (dscAberto && dscN == 0 && (Sint32)(agora - dscRecarregaEm) >= 0) dscCarregar();
+  animDsc = anim_mola(animDsc, painel == 0 && campoFoco == 4 && !bdesc_aberta() ? 1.0f : 0.0f, dt, NV_MOLA_FOCO);
+  bdesc_atualizar(dt, agora);
   if (painel != 1) ctxhold_cancelar(&holdRes);
   else if (ctxhold_passo(&holdRes, agora, 1) && menuNoResultado()) ctxhold_cancelar(&holdRes);
   if (painel == 2 && okPress && !okLongo && segurar_venceu(agora, okDesde ? okDesde : 1, "busca recentes")) {
@@ -2013,6 +2088,9 @@ static GfxRect buCampoRect(void) {
   if (buCampoTopo()) {   // metade da largura, centrado sobre os resultados
     c.w = fminf(c.w, ANC(960.0f));
     c.x = (buX() + buDir() - c.w) * 0.5f;
+  } else if (buTecladoLargo()) {   // a bussola, redonda, antes do campo
+    c.x += c.h + 18.0f;
+    c.w = buDir() - c.x;
   }
   return c;
 }
@@ -2208,10 +2286,7 @@ static void desenhaCampo(Uint32 agora) {
     return;
   }
 #endif
-  if (buCampoTopo()) {   // metade da largura, centrado sobre os resultados
-    c.w = fminf(c.w, ANC(960.0f));
-    c.x = (buX() + buDir() - c.w) * 0.5f;
-  }
+  c = buCampoRect();
   TxtEstilo estilo = buTecladoNativo() ? TXT_HEADLINE : TXT_CALLOUT;
   float ar, ag, ab;
   ajustes_acento(&ar, &ag, &ab);
@@ -2219,19 +2294,28 @@ static void desenhaCampo(Uint32 agora) {
   { int temIme = st_ime_disponivel(), temVoz = st_voz_disponivel(),
         temCel = celb_digitar_disponivel(), temComp = buCelDisponivel();
     float d = c.h - 20.0f, my = c.y + 10.0f;
-    float dx = c.x + c.w - 10.0f - d;   // Descobrir: sempre o ultimo
-    float cx = buDescobrirVisivel() ? dx - 10.0f - d : dx;
+    // Descobrir: o ultimo dentro do campo, ou a bussola fora dele, a esquerda
+    // (teclado largo, como no app oficial).
+    int dscDentro = buDescobrirVisivel() && !buTecladoLargo();
+    float dx = c.x + c.w - 10.0f - d;
+    float cx = dscDentro ? dx - 10.0f - d : dx;
     float mx = temComp ? cx - 10.0f - d : cx;
     float fim = temVoz ? mx - 10.0f : temComp ? cx - 10.0f
-              : buDescobrirVisivel() ? dx - 10.0f : c.x + c.w;
+              : dscDentro ? dx - 10.0f : c.x + c.w;
     if (buDescobrirVisivel()) {
       float k = animDsc;
-      GfxRect bd = { dx, my, d, d };
-      if (ponteiro_ativo()) ponteiro_alvo(dx - 4, c.y, d + 14, c.h, focarCampoPonteiro, NULL, 4, 0);
-      buNeutro(bd, d * 0.5f, 0.08f, 1.0f - k);
-      if (k > 0.01f) buPilulaAcento(bd, d * 0.5f, k);
+      GfxRect bd = dscDentro ? (GfxRect){ dx, my, d, d } : (GfxRect){ buX(), c.y, c.h, c.h };
+      if (!dscDentro) ajustes_ui_ilha(bd, bd.h * 0.5f, 0);
+      if (ponteiro_ativo()) {
+        if (dscDentro) ponteiro_alvo(dx - 4, c.y, d + 14, c.h, focarCampoPonteiro, NULL, 4, 0);
+        else ponteiro_alvo(bd.x, bd.y, bd.w, bd.h, focarCampoPonteiro, NULL, 4, 0);
+      }
+      buNeutro(bd, bd.h * 0.5f, 0.08f, 1.0f - k);
+      if (k > 0.01f) buPilulaAcento(bd, bd.h * 0.5f, k);
       { int t = k > 0.5f ? ajustes_tinta_foco() : 220;
-        gfx_icone((GfxRect){ dx + d * 0.27f, my + d * 0.27f, d * 0.46f, d * 0.46f },
+        float ic = dscDentro ? 0.46f : 0.40f;
+        gfx_icone((GfxRect){ bd.x + bd.w * (1.0f - ic) * 0.5f, bd.y + bd.h * (1.0f - ic) * 0.5f,
+                             bd.w * ic, bd.h * ic },
                   "aj_compass", t / 255.0f, t / 255.0f, t / 255.0f, 1.0f); }
     }
     if ((temIme || buCursorApp()) && animFocoCampo > 0.01f) {
@@ -2316,40 +2400,53 @@ static void desenhaCampo(Uint32 agora) {
 // Ilha do teclado: teclas de 62 (raio 18), a focada na pilula do acento.
 static void desenhaTeclado(void) {
   if (buTecladoNativo() || buSoSistema()) return;
+  if (kbLargo && painel != 0) return;   // largo: some enquanto o foco esta na lista
   char rotulo[8];
   int linhas = kbFil + 1;
   GfxRect ilha = { BU_KB_X, BU_KB_Y, BU_COL_W,
                    2.0f * BU_KB_PAD + linhas * BU_TECLA_W + (linhas - 1) * BU_TECLA_GAP };
-  ajustes_ui_ilha(ilha, 32.0f, 0);
+  if (kbLargo) ilha = (GfxRect){ buKbLargoX(), buKbY(), buKbLargoW(), buKbLargoH() };
+  ajustes_ui_ilha(ilha, kbLargo ? 22.0f : 32.0f, 0);
   for (int f = 0; f <= kbFil; f++) {
     for (int c = 0; c < KB_COLUNAS[f]; c++) {
       float k = animTecla[f][c];
       GfxRect t = retanguloTecla(f, c);
       ponteiro_alvo(t.x, t.y, t.w, t.h, ponteiroTecla, NULL, f, c);
-      buNeutro(t, BU_TECLA_RAIO, 0.07f, 1.0f - k);
-      buPilulaAcento(t, BU_TECLA_RAIO, k);
+      if (kbLargo) {   // minimalista: tecla quase sem fundo, foco no acento
+        buNeutro(t, BU_KBL_RAIO, 0.03f, 0.55f * (1.0f - k));
+        if (k > 0.003f) { float ar, ag, ab; ajustes_acento(&ar, &ag, &ab);
+          gfx_cor(t, BU_KBL_RAIO / t.h, ar, ag, ab, k); }
+      } else {
+        buNeutro(t, BU_TECLA_RAIO, 0.07f, 1.0f - k);
+        buPilulaAcento(t, BU_TECLA_RAIO, k);
+      }
       const char *s;
-      if (f < kbFil) {
-        snprintf(rotulo, sizeof rotulo, "%s", kbTeclas[f * BU_KB_COLS + c]);
+      int acao = kbAcao(f, c);
+      if (acao == KB_LETRA) {
+        snprintf(rotulo, sizeof rotulo, "%s", kbTeclas[kbIdx(f, c)]);
         s = rotulo;
-      } else s = (c == 0) ? i18n("espaço") : (c == 1 ? i18n("apagar")
-               : (c == 2 ? i18n("limpar") : c == 3 ? (pagSim ? "abc" : "?!#")
-               : (layoutCir ? "ABC" : "\xd0\x90\xd0\x91\xd0\x92")));
+      } else s = acao == KB_ESPACO ? i18n("espaço") : acao == KB_APAGAR ? i18n("apagar")
+               : acao == KB_LIMPAR ? i18n("limpar") : acao == KB_BUSCAR ? i18n("Buscar")
+               : acao == KB_PAGINA ? (pagSim ? "abc" : "?!#")
+               : (layoutCir ? "ABC" : "\xd0\x90\xd0\x91\xd0\x92");
       // The tone eases every frame while focus moves: tint the cached white
       // line at draw time instead of rasterizing one line per tone.
       float tom = anim_mistura(243.0f, (float)ajustes_tinta_foco(), k) / 255.0f;
-      TxtLinha l = f < kbFil ? txt_linha(TXT_G26B, s, 255, 255, 255, 255)
-                             : txt_linha_corta(TXT_AJ_SEG, s, 255, 255, 255, 255, t.w - 8.0f);
-      txt_desenhar_tom(l, t.x + (t.w - l.w) * 0.5f, t.y + (t.h - l.h) * 0.5f, tom, tom, tom, 1.0f);
+      TxtLinha l = acao == KB_LETRA ? txt_linha(kbLargo ? TXT_G20B : TXT_G26B, s, 255, 255, 255, 255)
+                                    : txt_linha_corta(kbLargo ? TXT_AJ_MINI14 : TXT_AJ_SEG, s, 255, 255, 255, 255, t.w - 8.0f);
+      float la = (kbLargo && acao != KB_LETRA) ? 0.70f + 0.30f * k : 1.0f;
+      txt_desenhar_tom(l, t.x + (t.w - l.w) * 0.5f, t.y + (t.h - l.h) * 0.5f, tom, tom, tom, la);
     }
   }
 
 }
 
 static void desenhaVazio(void) {
-  const char *t1 = nConsulta >= 2 ? "Nenhum título recebido" : "O que vamos assistir?";
+  const char *t1 = nConsulta >= 2 ? "Nenhum título recebido"
+                 : buTecladoLargo() ? "Comece a buscar" : "O que vamos assistir?";
   const char *t2 = nConsulta >= 2 ? "Os resultados dos addons aparecem aqui."
-                             : "Digite ao menos 2 letras de um filme ou série.";
+                 : buTecladoLargo() ? "Digite ao menos 2 caracteres"
+                 : "Digite ao menos 2 letras de um filme ou série.";
   float larg = fmaxf(1.0f, BU_DIR - BU_RES_X);
   if (!buTelefone()) {
     float cw = fminf(fmaxf(320.0f, larg - 40.0f), 760.0f);
@@ -2711,71 +2808,14 @@ static void desenhaFundo(void) {
   gfx_mini_desenhar(&fundoBusca, (GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0, 1);
 }
 
-static void desenhaDescobrir(void) {
-  const float a = dscAnim, g = gfx_opacidade_grupo;
-  const float w = 960.0f, h = 800.0f, padX = 48.0f, linH = 64.0f, linGap = 8.0f;
-  if (a < 0.01f) return;
-  gfx_opacidade_grupo = g * a;
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0.0f, 0.0f, 0.0f, 0.62f);
-  float x = (NV_TELA_W - w) * 0.5f, y = (NV_TELA_H - h) * 0.5f + (1.0f - a) * 24.0f;
-  ajustes_ui_ilha((GfxRect){ x, y, w, h }, 38.0f, 0);
-  { TxtLinha t = txt_linha_corta(TXT_HEADLINE, i18n("Descobrir"), BU_TX, w - 2.0f * padX);
-    TxtLinha sub = txt_linha_corta(TXT_ILHA_GENERO,
-        i18n("Escolha o tipo e o catálogo; o gênero fica na grade."), BU_TX, w - 2.0f * padX);
-    txt_desenhar_alpha(t, x + padX, y + 40.0f, 1.0f);
-    txt_desenhar_alpha(sub, x + padX, y + 48.0f + t.h, 0.55f); }
-  ajustes_ui_kicker(i18n("Tipo"), x + padX, y + 150.0f, 1.0f);
-  { float px = x + padX;
-    for (int i = 0; i < 2; i++) {
-      int sel = dscTipo == i, t = sel ? ajustes_tinta_foco() : 235;
-      TxtLinha l = txt_linha(TXT_AJ_SEG, i18n(i ? "Séries" : "Filmes"), t, t, t, 255);
-      GfxRect r = { px, y + 184.0f, l.w + 56.0f, 56.0f };
-      if (sel) buPilulaAcento(r, 28.0f, 1.0f); else buNeutro(r, 28.0f, 0.08f, 1.0f);
-      txt_desenhar_alpha(l, r.x + 28.0f, r.y + (r.h - l.h) * 0.5f, 1.0f);
-      ponteiro_alvo(r.x, r.y, r.w, r.h, NULL, dscPonteiroTipo, i, 0);
-      px += r.w + 12.0f;
-    } }
-  ajustes_ui_kicker(i18n("Catálogo"), x + padX, y + 272.0f, 1.0f);
-  { float topo = y + 306.0f, base = y + h - 84.0f;
-    int vis = (int)((base - topo + linGap) / (linH + linGap));
-    if (vis < 1) vis = 1;
-    if (dscFoco < dscPrim) dscPrim = dscFoco;
-    if (dscFoco >= dscPrim + vis) dscPrim = dscFoco - vis + 1;
-    if (dscPrim < 0) dscPrim = 0;
-    if (dscN == 0) {
-      TxtLinha m = txt_linha_corta(TXT_AJ_SEG, i18n("Nenhum catálogo deste tipo nos addons ativos."),
-                                   BU_TX, w - 2.0f * padX);
-      txt_desenhar_alpha(m, x + padX, topo + 12.0f, 0.6f);
-    }
-    for (int i = dscPrim; i < dscN && i < dscPrim + vis; i++) {
-      GfxRect r = { x + 32.0f, topo + (i - dscPrim) * (linH + linGap), w - 64.0f, linH };
-      int f = i == dscFoco, t = f ? ajustes_tinta_foco() : 240;
-      if (f) buPilulaAcento(r, 32.0f, 1.0f);
-      TxtLinha ad = txt_linha_corta(TXT_ILHA_GENERO, dscCat[i].addon, t, t, t, 255, 260.0f);
-      TxtLinha nm = txt_linha_corta(TXT_AJ_SEG, dscCat[i].nome, t, t, t, 255,
-                                    r.w - 48.0f - ad.w - 24.0f);
-      txt_desenhar_alpha(nm, r.x + 24.0f, r.y + (r.h - nm.h) * 0.5f, 1.0f);
-      txt_desenhar_alpha(ad, r.x + r.w - 24.0f - ad.w, r.y + (r.h - ad.h) * 0.5f, f ? 0.85f : 0.5f);
-      ponteiro_alvo(r.x, r.y, r.w, r.h, dscPonteiroFoco, dscPonteiroAbrir, i, 0);
-    }
-    if (dscPrim > 0 || dscPrim + vis < dscN) {
-      char pos[32];
-      snprintf(pos, sizeof pos, "%d / %d", dscFoco + 1, dscN);
-      TxtLinha pl = txt_linha(TXT_ILHA_GENERO, pos, BU_TX);
-      txt_desenhar_alpha(pl, x + w - padX - pl.w, y + 150.0f, 0.5f);
-    } }
-  { const char *ks[3] = { "OK", "\xe2\x86\x90\xe2\x86\x92", "Voltar" };
-    const char *ls[3] = { "Abrir", "Trocar tipo", "Fechar" };
-    plrui_dicas(ks, ls, 3, x + padX, y + h - 42.0f, 0, 1.0f); }
-  gfx_opacidade_grupo = g;
-}
-
 static void busca_desenhar_(Uint32 agora) {
   buInterfaceAtualizar();
+  kbSincronizar();
 #ifdef NV_TOUCH_UI
   if (layout_rolagem_livre()) ponteiro_rolagem(toqueBuscaRolar);
 #endif
   desenhaFundo();
+  if (bdesc_aberta()) { bdesc_desenhar(agora); return; }
 #ifdef NV_TOUCH_UI
   if (buRetratoTelefone()) { desenhaBuscaRetrato(agora); return; }
 #endif
@@ -2810,7 +2850,6 @@ static void busca_desenhar_(Uint32 agora) {
     gfx_icone((GfxRect){ b.x + 18, b.y + 18, 28, 28 }, "aj_search", 1, 1, 1, 1);
     ponteiro_alvo(b.x, b.y, b.w, b.h, NULL, buscarNovamente, 0, 0);
   }
-  desenhaDescobrir();
 }
 
 void busca_evento(const SDL_Event *e) { TXT_INI(); busca_evento_(e); TXT_FIM(); }

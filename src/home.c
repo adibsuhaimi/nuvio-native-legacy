@@ -11407,13 +11407,23 @@ int home_aviso_saida_ativo(void) {
 }
 int home_cobre_ilha(void) { return sairModalAberto || sairP5.estado != M21_FECHADO; }
 const char *home_texto_aviso_saida(void) { return i18n("Aperte Voltar de novo para sair do aplicativo"); }
+// Pergunta de sair compacta: 600 de largura (a pergunta padrao tem 840).
+#define SAIR_W   600.0f
+#define SAIR_H   236.0f
+#define SAIR_PAD 26.0f
+static GfxRect sairDestino(void) {
+  GfxRect d = modal21_p5_destino_pergunta(SAIR_H);
+  d.w = SAIR_W;
+  d.x = roundf((NV_TELA_W - SAIR_W) * 0.5f);
+  return d;
+}
 void home_sair_modal_abrir(void) {
   sairPerguntadoEm = 0;
   sairFoco = 0;
   sairModalAberto = 1;
   modal21_p5_abrir(&sairP5, MODAL21_FORMA_PERGUNTA,
                    modal21_p5_origem_padrao(), NV_ILHA_H_ABERTA * 0.5f,
-                   modal21_p5_destino_pergunta(244.0f), (float)NV_R_ISLAND_MODAL,
+                   sairDestino(), (float)NV_R_ISLAND_MODAL,
                    1, 0, anim_politica_reduzida || ajustes_animacoes_reduzidas());
 }
 void home_sair_modal_fechar(void) { modal21_p5_fechar(&sairP5); sairModalAberto = 0; }
@@ -11436,9 +11446,17 @@ void home_sair_modal_desenhar(Uint32 agora) {
   if (ca <= 0.01f) return;
   GfxRecorteAnt rec = modal21_p5_recorte_iniciar(&sairP5);
   GfxRect box = sairP5.destino;
-  float pad = 32.0f;
+  float pad = SAIR_PAD;
   float areaW = box.w - 2.0f * pad;
-  float y = modal21_cabecalho_relogio(box, pad, box.y + pad, i18n("Sair do Nuvio?"), ca);
+  // Cabecalho com a FOTO do perfil (menu_avatar_d21: a foto, ou a inicial no
+  // disco quando o perfil nao tem foto) no lugar do circulo com a inicial.
+  float avD = 40.0f;
+  GfxRect cab = box;
+  cab.w -= avD + 14.0f;
+  char hora[16] = "";
+  hora_tela_t(hora, sizeof hora, time(NULL));
+  float y = modal21_cabecalho(cab, pad, box.y + pad, i18n("Sair do Nuvio?"), hora, "", 0, ca);
+  menu_avatar_d21(box.x + box.w - pad - avD, box.y + pad + 17.0f - avD * 0.5f, avD, ca);
   txt_bloco_corta_bruto(TXT_PAPEL_BODY_L, i18n("O que você estava assistindo continua de onde parou."),
                         GFX_TOK_BYTES(NV_C_GLASS_FG), box.x + pad, y, areaW, 28.0f,
                         ca * GFX_TOK_A(NV_C_GLASS_FG_66), 2);
