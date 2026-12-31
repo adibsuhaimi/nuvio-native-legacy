@@ -1,3 +1,4 @@
+#define _GNU_SOURCE   // strcasestr no glibc (LG/tpk)
 #include "sense_movimento.h"
 #include "amigoslista.h"
 #include "ilha.h"

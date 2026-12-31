@@ -170,8 +170,6 @@ __attribute__((weak)) void sensebyok_esquecer_tudo(void) {}
 __attribute__((weak)) void senseregras_apagar_perfil(int perfil) { (void)perfil; }
 __attribute__((weak)) void senseregras_esquecer(void) {}
 __attribute__((weak)) void sensesofa_reavaliar(void) {}
-const char *volatile nv_passo_atual;
-volatile unsigned nv_passo_quadros;
 __attribute__((weak)) int debrid_tb_sessao_atual(uint64_t sessao) { (void)sessao; return 1; }
 __attribute__((weak)) void debrid_tb_redigir(char *texto) { if (texto) texto[0] = 0; }
 __attribute__((weak)) char *debrid_tb_api_get_com_chave(const char *rota, int prazo, int *status, const char *chave) {

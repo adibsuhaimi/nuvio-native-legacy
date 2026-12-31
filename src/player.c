@@ -10203,7 +10203,7 @@ static void desenharLegendaPrincipal(float *topoPilha){
       /* unitsPerEm / (usWinAscent + usWinDescent) x 1000 of the bundled
        * files (libass sizes a face by its win metrics); 0 = unknown. Only
        * the soft shadow of Outline uses it (assrender.c). */
-      static const short emMil[] = { 826, 0, 0, 640, 833, 711, 855 };
+      static const short emMil[] = { 826, 0, 0, 640, 833, 711, 855, 833, 1000 };
       _Static_assert(sizeof families / sizeof *families == TXT_FAMILIA_N, "one ASS name per subtitle family");
       _Static_assert(sizeof emMil / sizeof *emMil == TXT_FAMILIA_N, "one em ratio per subtitle family");
       PlainAssStyle style = {0};
