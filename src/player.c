@@ -10198,7 +10198,7 @@ static void desenharLegendaPrincipal(float *topoPilha){
       static const char *const families[] = {
         "Inter Display", "LG Display", "Droid Sans",
         "Montserrat", "Roboto", "Atkinson Hyperlegible Next",
-        "JetBrains Sans"
+        "JetBrains Sans", "Figtree", "Metropolis"
       };
       /* unitsPerEm / (usWinAscent + usWinDescent) x 1000 of the bundled
        * files (libass sizes a face by its win metrics); 0 = unknown. Only
