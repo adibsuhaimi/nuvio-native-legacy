@@ -9782,6 +9782,7 @@ static void appTempo(Uint32 *marca, const char *bloco) {
 #define APP_TEMPO(bloco) ((void)0)
 #endif
 
+static DescCatalogo pedCatBusca;   // Descobrir da Busca -> grade "Ver tudo"
 void app_atualizar(float dt, Uint32 agora) {
 #if defined(NV_ANDROID) || defined(NV_WEBOS) || defined(NV_TPK)
   Uint32 marcaUi = SDL_GetTicks();
@@ -11246,6 +11247,9 @@ void app_atualizar(float dt, Uint32 agora) {
       abrirPessoa(&pedPessoa);
     } else if (tela == TELA_BUSCA && busca_pediu_abrir(&idx)) {
       if (busca_item_focado(&it) && it.indice == idx) abrirTitulo(&it, 1, 1); else abrirPorIndice(idx);
+    } else if (tela == TELA_BUSCA && busca_pediu_catalogo(&pedCatBusca)) {
+      detail_fechar();
+      vertudo_abrir(pedCatBusca.base, pedCatBusca.tipo, pedCatBusca.id, pedCatBusca.nome);
     } else if (tela == TELA_BIBLIOTECA && biblioteca_pediu_torbox_play(&tbPlayU, &tbPlayItem, &tbPlayArq, &tbPlayTit)) {
       int titulo = -1;
       { CatItem z = {0};

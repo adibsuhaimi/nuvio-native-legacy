@@ -1762,7 +1762,17 @@ static void inicio(float a) {
   int idx; const CatItem *c = atual(&idx);
   float tom[3], noite[3]; tomDe(c, tom, noite);
   int conex = lista.modo == M_CONEX;
-  if (c) cena(c, conex ? 0.28f * a : a, 0);
+  // No Mix o fundo e so a arte desfocada a 23% (mixTela). A cena nitida por
+  // baixo dela dava dupla exposicao: duas copias da mesma arte em escalas
+  // diferentes. Ela sai (e volta) em 300 ms ao trocar de aba.
+  { static float mixK; static Uint32 mixEm;
+    Uint32 ag = SDL_GetTicks();
+    float passo = mixEm ? (float)(ag - mixEm) / 300.0f : 1.0f, alvo = lista.modo == M_MIX ? 1.0f : 0.0f;
+    mixEm = ag;
+    if (reduzido() || passo > 1.0f) passo = 1.0f;
+    mixK += (alvo - mixK) * passo;
+    if (fabsf(alvo - mixK) < 0.01f) mixK = alvo;
+    if (c && mixK < 1.0f) cena(c, (conex ? 0.28f * a : a) * (1.0f - mixK), 0); }
   sombras(noite, 0.54f, a);
   float pg = 1.0f, dy = 0.0f;
   if (paginaT0) {

@@ -8837,7 +8837,8 @@ void player_atualizar(float dt, Uint32 agora) {
         ) {
       if (retomarFonteSeg < 0.0 && !retomarPerguntado && !ehCanal()) {
         double alvoP8 = retomarSeg > 0.0 ? retomarSeg : (retomarPct > 0 ? d * retomarPct / 100.0 : 0.0);
-        if (player_regra_perguntar_retomar(alvoP8, d, retomarPct, ajustes_cw_concluido(),
+        if (ajustes_retomar_perguntar() &&
+            player_regra_perguntar_retomar(alvoP8, d, retomarPct, ajustes_cw_concluido(),
                                            semRetomada, sessaoPassiva, partesAtiva(), juntos_no_player())) {
           retomarDialogo = 1;
           retomarBotao = 0;
@@ -10198,12 +10199,12 @@ static void desenharLegendaPrincipal(float *topoPilha){
       static const char *const families[] = {
         "Inter Display", "LG Display", "Droid Sans",
         "Montserrat", "Roboto", "Atkinson Hyperlegible Next",
-        "JetBrains Sans"
+        "JetBrains Sans", "Figtree", "Metropolis"
       };
       /* unitsPerEm / (usWinAscent + usWinDescent) x 1000 of the bundled
        * files (libass sizes a face by its win metrics); 0 = unknown. Only
        * the soft shadow of Outline uses it (assrender.c). */
-      static const short emMil[] = { 826, 0, 0, 640, 833, 711, 855 };
+      static const short emMil[] = { 826, 0, 0, 640, 833, 711, 855, 833, 1000 };
       _Static_assert(sizeof families / sizeof *families == TXT_FAMILIA_N, "one ASS name per subtitle family");
       _Static_assert(sizeof emMil / sizeof *emMil == TXT_FAMILIA_N, "one em ratio per subtitle family");
       PlainAssStyle style = {0};
@@ -11293,6 +11294,21 @@ static void capaPouso(GfxRect furo, Uint32 agora) {
     // unsigned, every hold ended on its first frame). Past the target but not
     // far past it: where the TV still reports the old point after a back seek
     // (no in-flight signal off the .tpk), the hold waits for the new one.
+    // The TV may start a seek at the keyframe before the target (LG; and a
+    // Seekr.tv landing is a 10 s mark, not a keyframe), seconds early. Waiting
+    // for target + 0.3 then kept the still over a playing video with its sound.
+    // Release once the video has moved 0.3 s forward from the lowest point it
+    // reported near the target since the hold began.
+    // Only readings after the TV confirmed the seek count: before that it still
+    // reports the old place, which plays on and would release the hold early.
+    { static Uint32 deQual; static double pMin;
+      int voo = buscaEmVoo();
+#ifdef NV_WEBOS
+      voo = voo || video_webos_busca_em_voo();
+#endif
+      if (deQual != seguraEm) { deQual = seguraEm; pMin = seguraAlvo; }
+      if (!voo && p > seguraAlvo - 15.0 && p < seguraAlvo + 3.0 && p < pMin) pMin = p;
+      if (!voo && !video_bufferando_ms() && p > pMin + 0.3 && p < seguraAlvo + 3.0) pronto = 1; }
     if (pronto || (!buscaEmVoo() && !video_bufferando_ms() && p > seguraAlvo + 0.3 && p < seguraAlvo + 3.0) ||
         ms > 8000) {
       seguraTile = -1.0; on = 0;

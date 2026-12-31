@@ -6911,6 +6911,11 @@ static float alvoRolagem(void) {
     alvo = vodRolAlvo;
     if (bot > alvo + area) alvo = bot - area;
     if (top < alvo) alvo = top;
+    // When only the heading and the first row are hidden above and the focused
+    // row fits with the list at the top, go back to the top now. Otherwise the
+    // heading stayed hidden until focus reached the first row, which then slid
+    // the whole list down by the heading's height on the way to the chips.
+    if (alvo > 0.0f && bot <= area && nOrdem > 0 && alvo <= linhaTopo(0) + linhaAltura(0)) alvo = 0;
     max = alturaTotal - area;
     if (alvo > max) alvo = max;
     if (alvo < 0) alvo = 0;

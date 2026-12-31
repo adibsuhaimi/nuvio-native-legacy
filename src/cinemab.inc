@@ -75,6 +75,8 @@ static char  cbIdTitulo[64];
 // A arte em cena e a que esta saindo (a troca so comeca com a nova pronta).
 static char  cbArte[512], cbArteAnt[512];
 static float cbArteT = 1.0f;
+// Divisa da arte dividida do Progresso em cada camada; < 0 = a arte inteira em cor.
+static float cbArteDiv = -1.0f, cbArteDivAnt = -1.0f;
 
 static void cbZerarSecoes(void);   // o foco de cada secao, ao trocar de titulo
 // Pe do bloco de texto (Sobre, Ficha): o quadro anterior mede, o seguinte
@@ -164,7 +166,7 @@ static void cbReiniciar(void) {
   cbAt = 0; cbDe = -1; cbVis = 0.0f; cbSaida = 0.0f; cbRelogio = 0.0f;
   cbMenuW = 1.0f; cbMarcaPronta = 0; cbChegaT = 9.0f;
   cbEntraT = 9.0f; cbEpNaTemp = 0; cbEpTempFoco = 0.0f; cbEpTroca = 1.0f;
-  cbArte[0] = cbArteAnt[0] = 0; cbArteT = 1.0f;
+  cbArte[0] = cbArteAnt[0] = 0; cbArteT = 1.0f; cbArteDiv = cbArteDivAnt = -1.0f;
   memset(&cbBorda, 0, sizeof cbBorda);
   if (ci) cbartes_pedir(ci, arteDe(idx));
   if (voltaSec >= 0) {
@@ -248,6 +250,8 @@ static const CbDeg CB_H_DET   = { 4, { 0, .3f, .42f, .6f }, { CB_S90, CB_S90, CB
 static const CbDeg CB_R_EPI   = { 2, { 0, 1 }, { CB_S65, CB_S00 }, .55f, .55f, .8f };
 static const CbDeg CB_R_AVAL  = { 3, { 0, .5f, 1 }, { CB_S90, CB_S65, CB_S00 }, .65f, .8f, 1.0f };
 static const CbDeg CB_R_PROG  = { 3, { 0, .5f, 1 }, { CB_S90, CB_S65, CB_S00 }, .575f, .6f, 1.0f };
+static const CbDeg CB_V_PROG2 = { 7, { 0, .2f, .54f, .72f, .84f, .95f, 1 },
+                                  { CB_S65, CB_S00, CB_S00, CB_S65, CB_S90, CB_SBG, CB_SBG } };
 // CF-12 (Colecao) e CF-17 (Resenhas do filme): as rampas proprias das pranchas.
 static const CbDeg CB_V_COL   = { 6, { 0, .2f, .52f, .72f, .9f, 1 }, { CB_S65, CB_S00, CB_S00, CB_S90, CB_SBG, CB_SBG } };
 static const CbDeg CB_V_RESEN_F = { 8, { 0, .12f, .32f, .36f, .5f, .68f, .94f, 1 },
@@ -322,7 +326,10 @@ static void cbVeus(int s, float a, int emTransicao) {
     case CB_ELENCO: cbDegrade(&CB_V_ELENCO, 0, a); return;
     // O alfa sobre o plano de video fica nas passadas originais.
     case CB_TRAIL:  cbDegrade(&CB_V_AVAL, 0, a); cbDegradeRadial(&CB_R_AVAL, a); return;
-    default: return;  // Progresso tem os veus da arte dividida.
+    // Progresso: veus proprios aqui, e nao no conteudo, para a troca de secao
+    // passar de um conjunto ao outro sem um quadro sem veu (clarao).
+    case CB_PROG:   v = &CB_V_PROG2; outro = &CB_R_PROG; horizontal = GFX_VEU_RADIAL; break;
+    default: return;
   }
   if (emTransicao && gfx_veus_cb(v, outro, horizontal, a)) return;
   cbDegrade(v, 0, a);
@@ -341,19 +348,27 @@ static void cbFundoFixo(GLuint tex, float aspecto, int s) {
   if (s < 0) dethero_veus(1.0f);
   else cbVeus(s, 1.0f, 0);
 }
+static float cbProgDivisa(void);
+static void cbProgFundo(const char *u, float divisa, float a);
 static void cbFundo(int s, float a, float dt) {
   GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
   const char *alvo = cbArteUrl(s);
   GLuint tn = 0, ta = 0;
+  // A arte dividida do Progresso e parte do fundo: entra e sai na mesma troca
+  // da arte. No conteudo ela so chegava depois da saida da secao anterior, e a
+  // arte inteira em cor aparecia antes (duas etapas).
+  float div = s == CB_PROG ? cbProgDivisa() : -1.0f;
   if (!alvo) alvo = "";
-  if (strcmp(alvo, cbArte)) {
+  if (strcmp(alvo, cbArte) || (div >= 0.0f) != (cbArteDiv >= 0.0f)) {
     GLuint pronta = alvo[0] ? tex_obter_hero(alvo) : 1;
     if (pronta || (alvo[0] && tex_falhou(alvo))) {
       snprintf(cbArteAnt, sizeof cbArteAnt, "%s", cbArte);
       snprintf(cbArte, sizeof cbArte, "%s", alvo);
+      cbArteDivAnt = cbArteDiv;
+      cbArteDiv = div;
       cbArteT = anim_politica_reduzida ? 1.0f : 0.0f;
     }
-  }
+  } else if (div >= 0.0f) cbArteDiv = div;
   cbArteT = anim_politica_reduzida ? anim_rampa(cbArteT, 1, dt, NV_MOTION_FADE_REDUCED_MS)
                                    : anim_mola(cbArteT, 1.0f, dt, NV_MOTION_VEIL_K);
   if (cbArteT > 0.995f) { cbArteT = 1.0f; cbArteAnt[0] = 0; }
@@ -363,7 +378,17 @@ static void cbFundo(int s, float a, float dt) {
       s != CB_MUSICA && s != CB_TRAIL && s != CB_PROG &&
       gfx_fundo_fixo(tn, tex_aspecto(cbArte), s, cbFundoFixo)) return;
   float entrada = a * (ta ? cbArteT : 1.0f);
-  if (s == CB_TRAIL || !tn || !gfx_arte_cb(tn, tex_aspecto(cbArte), entrada, ta,
+  if (cbArteDiv >= 0.0f || (ta && cbArteDivAnt >= 0.0f)) {
+    gfx_cor(tela, 0, GFX_TOK_RGB(NV_C_BG_NEUTRAL), a);
+    if (ta) {
+      if (cbArteDivAnt >= 0.0f) cbProgFundo(cbArteAnt, cbArteDivAnt, a);
+      else dethero_fundo(ta, tex_aspecto(cbArteAnt), a);
+    }
+    if (tn) {
+      if (cbArteDiv >= 0.0f) cbProgFundo(cbArte, cbArteDiv, entrada);
+      else dethero_fundo(tn, tex_aspecto(cbArte), entrada);
+    }
+  } else if (s == CB_TRAIL || !tn || !gfx_arte_cb(tn, tex_aspecto(cbArte), entrada, ta,
                                             ta ? tex_aspecto(cbArteAnt) : 0.0f, a)) {
     gfx_cor(tela, 0, GFX_TOK_RGB(NV_C_BG_NEUTRAL), a);
     if (ta) dethero_fundo(ta, tex_aspecto(cbArteAnt), a);
@@ -1060,8 +1085,7 @@ static float cbProgX(const CbProg *p, float *segX, float *segW) {
   if (p->atual >= 0) mx = segX[p->atual] + segW[p->atual] * (float)p->atualPct / 100.0f;
   return mx;
 }
-static void cbProgFundo(float divisa, float a) {
-  const char *u = arteDe(idx);
+static void cbProgFundo(const char *u, float divisa, float a) {
   GLuint tex = u && !tex_falhou(u) ? tex_obter_hero(u) : 0;
   GfxRect arte = { -80.0f, -10.0f, 2000.0f, 1125.0f };
   if (!tex) return;
@@ -1110,12 +1134,6 @@ static void cbProgNumeros(float mx, int pct, int falta, const char *s1, const ch
       }
       cbTexto(TXT_CB_24M, s2, NV_C_GLASS_FG, xFa, CB_PR_LEG_Y, a); } }
 }
-static const CbDeg CB_V_PROG2 = { 7, { 0, .2f, .54f, .72f, .84f, .95f, 1 },
-                                  { CB_S65, CB_S00, CB_S00, CB_S65, CB_S90, CB_SBG, CB_SBG } };
-// Segundo veu das pranchas CB-02/CF-02: radial no canto de baixo a esquerda
-// (centro 0,1; tamanho 1,15 x 1,2 do quadro), 90 > 65 > aberto. Escurece so
-// atras do "Voce parou em"; o alto da metade em cor fica aceso.
-static void cbProgVeuCanto(float a) { cbDegradeRadial(&CB_R_PROG, a); }
 // Filme (CF-02 IiIUs): trilho unico do tempo do filme, sem segmentos. A
 // esquerda "Voce parou em" com o ponto, a duracao e a hora de terminar.
 static void cbProgFilme(float a) {
@@ -1131,9 +1149,6 @@ static void cbProgFilme(float a) {
   pct = (visto * 100 + total / 2) / total;
   mx = 120.0f + 1680.0f * (float)visto / (float)total;
   ajustes_acento(&ar, &ag, &ab);
-  cbProgFundo(mx, a);
-  cbDegrade(&CB_V_PROG2, 0, a);
-  cbProgVeuCanto(a);
   { float pos[3] = { 0.0f, 0.3f, 1.0f };
     unsigned cor[3] = { cbAlfa(NV_C_GLASS_FG_32, a), cbAlfa(NV_C_GLASS_FG, a), cbAlfa(NV_C_GLASS_FG, a) };
     gfx_degrade((GfxRect){ mx - 2.0f, 132.0f, 4.0f, 802.0f }, 0.0f, 0, 3, pos, cor); }
@@ -1177,6 +1192,24 @@ static void cbProgFilme(float a) {
       gfx_sombra_caixa(mk, 12.0f, 0.0f, 4.0f, 12.0f, cbAlfa(NV_C_FLOW00_SHADOW, a));
       gfx_cor(mk, 0.5f, GFX_TOK_RGB(NV_C_GLASS_FG), a); } }
 }
+// Onde a arte dividida corta (a mesma conta de cbProgFilme e cbProgresso);
+// < 0 quando a secao nao desenha progresso.
+static float cbProgDivisa(void) {
+  static CbProg p;
+  static float segX[CB_PR_MAX], segW[CB_PR_MAX];
+  if (!ehSerie()) {
+    const CatItem *ci = cat_item(idx);
+    int total = filmeMinTotal(), resta, pct;
+    if (!ci || total <= 0 || ci->progresso <= 0) return -1.0f;
+    pct = ci->progresso > 100 ? 100 : ci->progresso;
+    resta = ci->restanteMin > 0 ? ci->restanteMin : (total * (100 - pct) + 99) / 100;
+    if (resta > total) resta = total;
+    return 120.0f + 1680.0f * (float)(total - resta) / (float)total;
+  }
+  cbProgDados(&p);
+  if (p.n < 1) return -1.0f;
+  return cbProgX(&p, segX, segW);
+}
 static void cbProgresso(float a) {
   static CbProg p;
   static float segX[CB_PR_MAX], segW[CB_PR_MAX];
@@ -1188,9 +1221,6 @@ static void cbProgresso(float a) {
   if (p.n < 1) return;
   mx = cbProgX(&p, segX, segW);
   ajustes_acento(&ar, &ag, &ab);
-  cbProgFundo(mx, a);
-  cbDegrade(&CB_V_PROG2, 0, a);
-  cbProgVeuCanto(a);
   // Divisa "voce esta aqui".
   { float pos[3] = { 0.0f, 0.3f, 1.0f };
     unsigned cor[3] = { cbAlfa(NV_C_GLASS_FG_32, a), cbAlfa(NV_C_GLASS_FG, a), cbAlfa(NV_C_GLASS_FG, a) };

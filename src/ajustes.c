@@ -1049,6 +1049,10 @@ typedef enum {
   // Brilho da arte atras do cartao em foco nas fileiras da Home (dono,
   // 17/12/2026: toggle geral). LOCAL, Ligado de fabrica, append-only.
   AJ_BRILHO_CARTAO,
+  // Pergunta "Retomar de onde parou?" ao abrir um titulo ja comecado.
+  // Desligado, o player retoma direto no ponto salvo. LOCAL, Ligado de
+  // fabrica, append-only (valor[] e CHAVE[] sao posicionais).
+  AJ_RETOMAR_PERGUNTAR,
   AJ_N
 } OpcaoId;
 #define AJ_OPENSEEK_ULT AJ_OPENSEEK_REJEITAR
@@ -1382,7 +1386,7 @@ static const char *V_ANIM[]      = { "Completas", "Reduzidas", "Automático" };
 static const char *V_FONTE_UI[]  = { "Inter", "LG Display", "Droid Sans",
                                      "Montserrat", "Roboto",
                                      "Atkinson Hyperlegible Next",
-                                     "JetBrains Sans" };
+                                     "JetBrains Sans", "Figtree", "Metropolis" };
 // A ORDEM IMPORTA: o indice 0 e o padrao (ver a lista de padroes, que e
 // posicional), e o padrao tem de ser 1080p. Numa TV que NAO concede a
 // superficie 4K a escolha nao faz nada, e numa que concede ela quadruplica o
@@ -1401,7 +1405,7 @@ static const char *V_LEG_FUNDO[] = { "Nenhum", "Preto" };
 static const char *V_LEG_BORDA[] = { "Nenhuma", "Contorno", "Sombra" };
 static const char *V_LEG_OPAC[] = { LEG_OPAC_ROTULOS };
 static const char *V_LEG_POS[] = { "1", "2", "3", "4", "5", "6", "7", "8" };
-static const char *V_LEG2_FONTE[] = { "Igual à principal", "Inter", "LG Display", "Droid Sans", "Montserrat", "Roboto", "Atkinson Hyperlegible Next", "JetBrains Sans" };
+static const char *V_LEG2_FONTE[] = { "Igual à principal", "Inter", "LG Display", "Droid Sans", "Montserrat", "Roboto", "Atkinson Hyperlegible Next", "JetBrains Sans", "Figtree", "Metropolis" };
 static const char *V_LEG2_OPAC[] = { "Igual à principal", LEG_OPAC_ROTULOS };
 _Static_assert(sizeof V_LEG_OPAC / sizeof *V_LEG_OPAC == LEG_OPAC_N,
                "Primary opacity labels match the fine-grained scale");
@@ -1967,7 +1971,7 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("Perfil e Stats na barra lateral", V_LIGA, 2),   // local: menuPerfilLocal
   ESC("Trailer do cartaz em foco",       V_FOCO_TRAILER, 3),   // trailerCartazModo (conta: focusedPosterBackdropTrailerEnabled)
   ESC("Itens por fileira",               V_ITENS_FIL, 3), // local: itensFileiraLocal
-  ESC("Fonte da interface", V_FONTE_UI, 7),
+  ESC("Fonte da interface", V_FONTE_UI, TXT_FAMILIA_N),
   ESC("Efeitos visuais", V_GPU_EF, 4),   // local: gpuEfeitosLocal; append values for compatibility
   ESC("Interface de vidro",              V_LIGA_AUTO, 3),   // local: vidroLocal
   // EXPERIMENTAL (p2p.h). Tocar torrent sem debrid, por um servidor de
@@ -2415,6 +2419,7 @@ static const Opcao OPCOES[AJ_N] = {
   ACAO("Chave do TheIntroDB"),
   ACAO("ID de contribuinte do AniSkip"),
   ESC("Brilho dos cartões", V_LIGA, 2),                 // local: brilhoCartaoLocal (17/12/2026)
+  ESC("Perguntar ao retomar", V_LIGA, 2),               // local: retomarPerguntarLocal
 };
 
 // Nome de cada opcao no arquivo. O formato era POSICIONAL — uma linha por
@@ -2874,6 +2879,7 @@ static const char *CHAVE[] = {
   "-introdbChave",
   "-aniskipContribId",
   "brilhoCartaoLocal",
+  "retomarPerguntarLocal",
 };
 // QUATRO VETORES PARALELOS indexados pelo mesmo enum AJ_*: OPCOES, CHAVE,
 // valor e as secoes. OPCOES ja e declarado [AJ_N], e `valor` aceita inicializacao
@@ -3177,6 +3183,7 @@ static int valor[] = {
   0, /* chave do TheIntroDB: acao (introdb.txt) */
   0, /* ID de contribuinte do AniSkip: acao (aniskip-contrib.txt) */
   0, /* brilhoCartaoLocal: Ligado (17/12/2026) */
+  0, /* retomarPerguntarLocal: Ligado */
 };
 // S-19/S-21 (fluxo08 D0oiIl): o ajuste que o pacote "Avaliar TV" do Sense
 // mudou leva a marca do Sense na linha e a frase de origem na ajuda, enquanto
@@ -3197,6 +3204,7 @@ static const int valorPadrao[] = {
   0, /* chave do TheIntroDB: acao (introdb.txt) */
   0, /* ID de contribuinte do AniSkip: acao (aniskip-contrib.txt) */
   0, /* brilhoCartaoLocal: Ligado (17/12/2026) */
+  0, /* retomarPerguntarLocal: Ligado */
 };
 _Static_assert(sizeof valor / sizeof *valor == AJ_N,
                "valor[] fora de sincronia com o enum AJ_*");
@@ -4217,6 +4225,7 @@ static void ajustes_heranca_restaurar_base(void) {
 }
 int ajustes_foco_acento(void) { return lig(AJ_FOCO_ACENTO); }
 int ajustes_brilho_cartao(void) { return lig(AJ_BRILHO_CARTAO); }
+int ajustes_retomar_perguntar(void) { return lig(AJ_RETOMAR_PERGUNTAR); }
 float ajustes_vidro_opacidade(void) {
   static const float F[] = { 0.60f, 0.70f, 0.78f, 0.86f, 0.92f };
   int v = valor[AJ_VIDRO_OPAC];
@@ -8235,6 +8244,7 @@ static int somenteDesteAparelho(int op) {
     case AJ_ARTE_TOM:       /* Art tone belongs to this device. */
     case AJ_FOCO_ACENTO:    /* local appearance */
     case AJ_BRILHO_CARTAO:  /* idem */
+    case AJ_RETOMAR_PERGUNTAR:
     case AJ_LAYOUT_AJUSTES: /* #339: o arranjo dos Ajustes e desta TV */
     case AJ_INTERFACE_MODO: /* TV/Mobile follows this device, never the account */
     case AJ_MENU_TOPO:      /* #461: o web nao tem; por perfil (perfilLocal) */
@@ -10746,6 +10756,7 @@ static const char *ajudaOpcaoTv(int op) {
 #endif
 
     // --- Posteres e cards
+    case AJ_RETOMAR_PERGUNTAR: return "Ligado, o player pergunta se retoma ou começa do início. Desligado, retoma direto de onde você parou. Vale só nesta TV.";
     case AJ_BRILHO_CARTAO: return "A arte do cartão em foco acende um brilho suave atrás dele nas fileiras da Home. O Continue Watching não tem brilho. Vale só nesta TV.";
     case AJ_EXPANDIR: return "O cartaz em foco cresce e abre a arte deitada atrás dele depois de um instante parado.";
     case AJ_EXPANDIR_ATRASO: return "Quanto tempo o foco precisa ficar parado antes de o cartaz expandir.";
@@ -15600,7 +15611,7 @@ int ajustes_teste_quadro(const char *id) {
 void ajustes_teste_arte(int n) { ajArteFundoN = n; }
 
 void ajustes_teste_fonte_interface(int familia) {
-  if (familia < TXT_FAMILIA_INTER || familia > TXT_FAMILIA_JETBRAINS) return;
+  if (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_N) return;
   valor[AJ_FONTE_UI] = familia;
   txt_definir_fonte_interface((TxtFamilia)familia);
 }

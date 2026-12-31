@@ -196,7 +196,7 @@ static unsigned char tentouLegendaLGCam[TXT_NCAM][TXT_LEG_N];
 #define tentouLegendaLG (tentouLegendaLGCam[camada])
 const char *const TXT_FAMILIAS_PT[TXT_FAMILIA_N] = {
   "Inter", "LG Display", "Droid Sans", "Montserrat", "Roboto",
-  "Atkinson Hyperlegible Next", "JetBrains Sans"
+  "Atkinson Hyperlegible Next", "JetBrains Sans", "Figtree", "Metropolis"
 };
 
 static Entrada cache[MAX_LINHAS];
@@ -1854,6 +1854,12 @@ int txt_iniciar(const char *dirRecursos, float escala) {
   snprintf(caminhoPeso[TXT_FAMILIA_JETBRAINS][2], 512, "%sfonts/JetBrainsSans-Bold.ttf", base);
   // O 600 da JetBrains Sans e o SemiBold dela (o mesmo arquivo do peso do meio).
   snprintf(caminhoExtra[TXT_FAMILIA_JETBRAINS][0], 512, "%sfonts/JetBrainsSans-SemiBold.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_FIGTREE][0], 512, "%sfonts/Figtree-Regular.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_FIGTREE][1], 512, "%sfonts/Figtree-Medium.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_FIGTREE][2], 512, "%sfonts/Figtree-Bold.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_METROPOLIS][0], 512, "%sfonts/Metropolis-Regular.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_METROPOLIS][1], 512, "%sfonts/Metropolis-Medium.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_METROPOLIS][2], 512, "%sfonts/Metropolis-Bold.ttf", base);
   snprintf(caminhoMono[0], 512, "%sfonts/JetBrainsMonoNL-Regular.ttf", base);
   snprintf(caminhoMono[1], 512, "%sfonts/JetBrainsMonoNL-SemiBold.ttf", base);
   snprintf(caminhoMono[2], 512, "%sfonts/Montserrat-ExtraLight-Relogio.ttf", base);

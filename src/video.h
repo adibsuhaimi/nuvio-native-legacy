@@ -235,6 +235,9 @@ int    video_reconectando(void);
 // other segment format): the app's opening deadlines count again from it.
 unsigned video_abertura_geracao(void);
 #endif
+#ifdef NV_WEBOS
+int      video_webos_busca_em_voo(void);   // seek sent, no seekDone yet (video.c)
+#endif
 #ifdef NV_TPK
 // Seek sent and not yet confirmed by the TV (video_tpk.c), and a counter of
 // seeks the TV refused (EV_BUSCA_FALHOU). Used by player.c to hold the bar on

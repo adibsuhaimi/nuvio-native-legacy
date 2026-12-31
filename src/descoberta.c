@@ -2568,7 +2568,7 @@ static int aceitaSkip(const char *p, const char *f) {
 // Xperience sozinho declara 605, mas os que a cota deixa passar sao os que a
 // conta pode citar, e o anel gira em vez de recusar.
 #define NOMECAT_MAX 512
-static struct { char base[NV_ADDON_URL_MAX], tipo[16], id[96], nome[96], extras[768], generos[768]; } nomeCat[NOMECAT_MAX];
+static struct { char base[NV_ADDON_URL_MAX], tipo[16], id[96], nome[96], extras[768], generos[768]; int soBusca; } nomeCat[NOMECAT_MAX];
 #define nomeCatBase(i, b) (!strcmp(nomeCat[i].base, (b)))
 static int nNomeCat, nomeCatProx;
 static pthread_mutex_t nomeCatTrava = PTHREAD_MUTEX_INITIALIZER;
@@ -2675,7 +2675,8 @@ static void catalogoExtras(const char *base, const char *tipo, const char *id,
       snprintf(saida + used, n - used, "%s%s", used ? "&" : "", v);
   }
 }
-static void registrarNomeCatalogo(const char *base, const char *tipo, const char *id, const char *nome) {
+static void registrarNomeCatalogo(const char *base, const char *tipo, const char *id, const char *nome,
+                                  int soBusca) {
   int i;
   if (!base || strlen(base) >= NV_ADDON_URL_MAX || !nome || !nome[0]) return;
   pthread_mutex_lock(&nomeCatTrava);
@@ -2684,6 +2685,7 @@ static void registrarNomeCatalogo(const char *base, const char *tipo, const char
   if (i == nNomeCat) { i = nomeCatProx; nomeCatProx = (nomeCatProx + 1) % NOMECAT_MAX; if (nNomeCat < NOMECAT_MAX) nNomeCat++; }
   nomeCat[i].extras[0] = 0;
   nomeCat[i].generos[0] = 0;
+  nomeCat[i].soBusca = soBusca;
   snprintf(nomeCat[i].base, sizeof nomeCat[i].base, "%s", base);
   snprintf(nomeCat[i].tipo, sizeof nomeCat[i].tipo, "%s", tipo);
   snprintf(nomeCat[i].id, sizeof nomeCat[i].id, "%s", id);
@@ -2753,6 +2755,45 @@ int desc_genero_opcoes(const char *base, const char *tipo, const char *id,
     snprintf(out[n++], 128, "%s", p);
   }
   return n;
+}
+
+// DESCOBRIR DA BUSCA: os catalogos de `tipo` que os addons ATIVOS declaram,
+// sem os que so respondem a uma busca (abririam uma grade vazia). A copia sai
+// sob a trava; o filtro pelos addons corre fora dela, porque addons_* tem a
+// propria trava e as duas nao podem se cruzar.
+int desc_catalogos_listar(const char *tipo, DescCatalogo *out, int max) {
+  int n = 0, k = 0;
+  if (!tipo || !out || max < 1) return 0;
+  pthread_mutex_lock(&nomeCatTrava);
+  for (int i = 0; i < nNomeCat && n < max; i++) {
+    if (nomeCat[i].soBusca || !nomeCat[i].nome[0] || strcmp(nomeCat[i].tipo, tipo)) continue;
+    snprintf(out[n].base, sizeof out[n].base, "%s", nomeCat[i].base);
+    snprintf(out[n].tipo, sizeof out[n].tipo, "%s", nomeCat[i].tipo);
+    snprintf(out[n].id, sizeof out[n].id, "%s", nomeCat[i].id);
+    snprintf(out[n].nome, sizeof out[n].nome, "%s", nomeCat[i].nome);
+    out[n].addon[0] = 0;
+    n++;
+  }
+  pthread_mutex_unlock(&nomeCatTrava);
+  for (int i = 0; i < n; i++) {
+    int achou = 0, na = addons_n();
+    for (int a = 0; a < na; a++) {
+      const char *b = addons_base(a);
+      if (b && !strcmp(b, out[i].base)) {
+        if (addons_ativo(a)) {
+          const char *nm = addons_nome(a);
+          snprintf(out[i].addon, sizeof out[i].addon, "%s", nm ? nm : "");
+          achou = 1;
+        }
+        break;
+      }
+    }
+    if (!achou && baseEhCinemeta(out[i].base)) { snprintf(out[i].addon, sizeof out[i].addon, "Cinemeta"); achou = 1; }
+    if (!achou) continue;
+    if (k != i) out[k] = out[i];
+    k++;
+  }
+  return k;
 }
 
 // --- QUAIS CATALOGOS A COTA LE (issue #126) -----------------------------------
@@ -2961,7 +3002,7 @@ static int lerManifesto(int iAddon, const char *base, Decl *saida, int max,
     if (tipo[0] && id[0]) {
       Decl local, *d;
       int exige = exigeBusca(p, f), guardar = 0;
-      registrarNomeCatalogo(base, tipo, id, nome);
+      registrarNomeCatalogo(base, tipo, id, nome, exige);
       registrarExtrasCatalogo(base, tipo, id, p, f);
       registrarGenerosCatalogo(base, tipo, id, p, f);
       if (!ativo) { p = js_prox(f); continue; }

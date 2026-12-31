@@ -319,6 +319,7 @@ int  ajustes_vidro_contorno(void);
 // Accent focus is independent of glass: tinted glass or a solid tinted plate.
 int  ajustes_foco_acento(void);
 int  ajustes_brilho_cartao(void);   // brilho atras do cartao em foco na Home (local, Ligado)
+int  ajustes_retomar_perguntar(void);   // pergunta Retomar/Do inicio ao abrir (local, Ligado)
 // Ajustes > Conta, "Usar os addons do perfil principal" (padrao ligado): o
 // perfil que nao e o principal le os addons do principal. Ver perfis_ativo_addons.
 int  ajustes_addons_do_principal(void);

@@ -6063,6 +6063,10 @@ void video_janela_fonte(int sx, int sy, int sw, int sh,
   (void)b; (void)aoJanela;
 }
 
+#ifdef NV_WEBOS
+// Seek sent and not yet confirmed by seekDone: uMS still reports the old place.
+int video_webos_busca_em_voo(void) { return seekEm || seekEnvEm || seekRetryEm; }
+#endif
 // Reabrindo depois da volta, o pipeline novo nasce em 0: a barra fica no ponto.
 double video_pos(void)      { return fundoRet || fundoSusp ? fundoAlvo : tbqSegura >= 0 ? tbqSegura : posSeg; }
 double video_pos_amostra(Uint64 *t) {

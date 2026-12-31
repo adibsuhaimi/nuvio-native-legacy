@@ -225,6 +225,10 @@ const char *desc_nome_catalogo(const char *base, const char *tipo, const char *i
 int desc_genero_obrigatorio(const char *base, const char *tipo, const char *id);
 int desc_genero_opcoes(const char *base, const char *tipo, const char *id,
                        char (*out)[128], int max);
+// Os catalogos de `tipo` ("movie"/"series") dos addons ativos, com nome e sem
+// os que so respondem a busca: o "Descobrir" da Busca. Devolve quantos.
+typedef struct { char base[NV_ADDON_URL_MAX], tipo[16], id[96], nome[96], addon[64]; } DescCatalogo;
+int desc_catalogos_listar(const char *tipo, DescCatalogo *out, int max);
 int  desc_busca_alvo_n(int alvo, const char *termo);
 int  desc_busca_alvo_item(int alvo, int i, CatItem *dst);
 // Sobe a cada termo novo. Quem guarda posicao de foco entre quadros deve

@@ -1163,13 +1163,11 @@ static float divArteH(void) {
   }
   return h;
 }
-#define NV_TOP10_ROTULO_H 48.0f   // faixa do "1 TOP 10" sob o cartaz
 static float xOffTipo(TipoFileira t) {
   if (t == FILEIRA_HEROI_DIVIDIDO) return divPainelW() + NV_DIV_VAO;
-  // TOP 10 DA PRANCHA (oT09L; dono, 14/12/2026): o numero foi para BAIXO do
-  // cartaz ("1 TOP 10"), entao a fileira nao reserva mais a faixa do numeral.
-  (void)NV_TOP10_NUM_FAIXA;
-  return 0.0f;
+  // O numeral grande volta ao vao a esquerda do cartaz (o "1 TOP 10" da
+  // prancha oT09L ficou pequeno demais na TV).
+  return t == FILEIRA_TOP10_NUM ? NV_TOP10_NUM_FAIXA : 0.0f;
 }
 
 // O CARTAZ EM PE DO PADRAO (decisao do dono, 29/09): 260x390 no padrao de
@@ -2258,8 +2256,7 @@ static float alturaFil(int r) {
 // A Linha do tempo leva a faixa dos anos; o Palco, o nome do titulo do centro.
 static float extraTipo(TipoFileira t) {
   return t == FILEIRA_LINHA_TEMPO ? NV_TEMPO_FAIXA_H : t == FILEIRA_PALCO ? 70.0f
-       : t == FILEIRA_HEROI_DIVIDIDO ? NV_DIV_META_H
-       : t == FILEIRA_TOP10_NUM ? NV_TOP10_ROTULO_H : 0.0f;
+       : t == FILEIRA_HEROI_DIVIDIDO ? NV_DIV_META_H : 0.0f;
 }
 static float alturaTotalFil(int r) {
   if (m6FileiraAtiva(r)) {
@@ -10930,18 +10927,8 @@ static void home_desenhar_(Uint32 agora) {
           // na base do cartaz. O "10" encolhe para caber no vao em vez de
           // invadir o cartaz anterior. So aparece quando os dez ja existem
           // como textura (numeraisAlfa): entram juntos, nunca um a um.
-          if (tipo == FILEIRA_TOP10_NUM) {
-            // "1 TOP 10" sob o cartaz (prancha oT09L): o numero no corpo de
-            // titulo e o rotulo em caixa alta pequena, alinhados pela base.
-            (void)numA; (void)passo; (void)lw;
-            char num[8];
-            snprintf(num, sizeof num, "%d", fileiraRanking(&fileiras[r], c));
-            TxtLinha ln = txt_linha(TXT_M6_TITULO, num, 0xF3, 0xF2, 0xEF, 255);
-            TxtLinha lr = txt_linha(TXT_M6_CAP_FORTE, "TOP 10", 0xB4, 0xB3, 0xAF, 255);
-            float yb = py + h + 12.0f;
-            txt_desenhar(ln, px + 2.0f, yb);
-            txt_desenhar(lr, px + 2.0f + ln.w + 10.0f, yb + (ln.h - lr.h) * 0.62f);
-          }
+          if (tipo == FILEIRA_TOP10_NUM && numA > 0.003f)
+            desenhaNumeral(fileiraRanking(&fileiras[r], c), px, py, h, passo - lw - NV_TOP10_NUM_FOLGA, numA);
           if(tipo==FILEIRA_TOP10 && fileiras[r].stackN) {
             desenhaPilha(&fileiras[r], c, fileiras[r].stackN, px, py, h, 1.0f);
             if(foco.fileira==r)temItemFoco=0;

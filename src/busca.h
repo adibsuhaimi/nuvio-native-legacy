@@ -10,6 +10,7 @@
 #include <SDL2/SDL.h>
 #include "home.h"
 #include "spotlight.h"
+#include "descoberta.h"
 
 int  busca_iniciar(void);
 void busca_evento(const SDL_Event *e);
@@ -28,6 +29,9 @@ void busca_encerrar(void);
 // `indiceCatalogo` o indice em cat_item(). Consome o pedido, como
 // home_pediu_abrir.
 int  busca_pediu_abrir(int *indiceCatalogo);
+// Catalogo escolhido no Descobrir (botao da bussola): o app abre a grade "Ver
+// tudo" dele. 1 uma vez por escolha.
+int  busca_pediu_catalogo(DescCatalogo *out);
 
 // OK sobre uma PESSOA da fileira de Pessoas: devolve 1 UMA vez e escreve o mesmo
 // pedido que o Spotlight devolve (SPOT_PESSOA), para o app abrir a filmografia

@@ -923,7 +923,59 @@ static int buCelDisponivel(void) {
 #endif
 }
 
+// DESCOBRIR (botao da bussola no fim do campo): Tipo + Catalogo dos addons
+// ativos, como o Discover do Nuvio TV. OK entrega o catalogo ao app, que abre a
+// grade "Ver tudo"; o Genero ja mora la (o chip de genero da grade).
+#define DSC_MAX 96
+static int buDescobrirVisivel(void) { return !BU_DESKTOP && !buTelefone(); }
+static DescCatalogo dscCat[DSC_MAX], dscPedido;
+static int dscAberto, dscTipo, dscFoco, dscPrim, dscN, dscTemPedido;
+static float dscAnim, animDsc;
+static Uint32 dscRecarregaEm;
+static void dscCarregar(void) {
+  dscN = desc_catalogos_listar(dscTipo ? "series" : "movie", dscCat, DSC_MAX);
+  if (dscFoco >= dscN) dscFoco = dscN - 1;
+  if (dscFoco < 0) dscFoco = 0;
+  dscRecarregaEm = SDL_GetTicks() + 500u;
+}
+static void dscAbrir(void) {
+  st_fechar(ST_BUSCA);
+  dscAberto = 1; dscFoco = dscPrim = 0;
+  dscCarregar();
+}
+static void dscEscolher(int i) {
+  if (i < 0 || i >= dscN) return;
+  dscPedido = dscCat[i];
+  dscTemPedido = 1;
+  dscAberto = 0;
+}
+static void dscPonteiroFoco(int a, int b) { (void)b; dscFoco = a; }
+static void dscPonteiroAbrir(int a, int b) { (void)b; dscEscolher(a); }
+static void dscPonteiroTipo(int a, int b) {
+  (void)b;
+  if (dscTipo != a) { dscTipo = a; dscFoco = dscPrim = 0; dscCarregar(); }
+}
+static void dscEvento(const SDL_Event *e) {
+  if (e->type != SDL_KEYDOWN) return;
+  switch (e->key.keysym.sym) {
+    case SDLK_AC_BACK: case SDLK_ESCAPE: case SDLK_BACKSPACE: dscAberto = 0; break;
+    case SDLK_LEFT: case SDLK_RIGHT:
+      dscTipo = !dscTipo; dscFoco = dscPrim = 0; dscCarregar(); break;
+    case SDLK_UP: if (dscFoco > 0) dscFoco--; break;
+    case SDLK_DOWN: if (dscFoco + 1 < dscN) dscFoco++; break;
+    case SDLK_RETURN: case SDLK_KP_ENTER: if (!e->key.repeat) dscEscolher(dscFoco); break;
+    default: break;
+  }
+}
+int busca_pediu_catalogo(DescCatalogo *out) {
+  if (!dscTemPedido) return 0;
+  dscTemPedido = 0;
+  if (out) *out = dscPedido;
+  return 1;
+}
+
 static void campoOk(void) {
+  if (campoFoco == 4) { dscAbrir(); return; }
   if (campoFoco == 3) {
     CompDispositivo disps[COMP_MAX_DISPOSITIVOS];
     st_fechar(ST_BUSCA);
@@ -1084,6 +1136,7 @@ int busca_iniciar(void) {
   focoRec = 0; nRecLayout = 0;
   okPress = okLongo = 0; okDesde = 0;
   campoFoco = buTecladoNativo() ? 1 : 0; animFocoCampo = animMic = animCel = 0.0f;
+  dscAberto = dscTemPedido = 0; dscAnim = animDsc = 0.0f;
 #ifdef NV_TOUCH_UI
   retTec = 0; retFiltro = 0;
 #endif
@@ -1220,6 +1273,7 @@ static void busca_evento_(const SDL_Event *e) {
   pediuRelogio = 0;
   buInterfaceAtualizar();
   if (e->type == SDL_QUIT) { sair = 1; return; }
+  if (dscAberto) { dscEvento(e); return; }
 #ifdef NV_TOUCH_UI
   if (buTelefone() && e->type == SDL_KEYDOWN) toqueBuscaRetomarFoco();
 #endif
@@ -1327,12 +1381,14 @@ static void busca_evento_(const SDL_Event *e) {
         if (campoFoco == 1 && buCursorApp() && busca_cursor_mover(consulta, &cursorApp, 1)) return;
         if (campoFoco == 1 && st_voz_disponivel()) campoFoco = 2;
         else if (campoFoco < 3 && buCelDisponivel()) campoFoco = 3;
+        else if (campoFoco < 4 && buDescobrirVisivel()) campoFoco = 4;
         return;
       case SDLK_LEFT:
         // No comeco do texto, segurar ESQUERDA para ali; um novo toque sai.
         if (campoFoco == 1 && buCursorApp() &&
             (busca_cursor_mover(consulta, &cursorApp, -1) || e->key.repeat)) return;
-        if (campoFoco == 3 && st_voz_disponivel()) campoFoco = 2;
+        if (campoFoco == 4 && buCelDisponivel()) campoFoco = 3;
+        else if (campoFoco >= 3 && st_voz_disponivel()) campoFoco = 2;
         else if (campoFoco >= 2 && (st_ime_disponivel() || buCursorApp())) campoFoco = 1;
         else if (campoFoco >= 2) campoFoco = 0;
         else { registrarConsulta(); sair = 1; }
@@ -1384,6 +1440,7 @@ static void busca_evento_(const SDL_Event *e) {
           if (st_ime_disponivel() || buCursorApp()) campoFoco = 1;
           else if (st_voz_disponivel()) campoFoco = 2;
           else if (buCelDisponivel()) campoFoco = 3;
+          else if (buDescobrirVisivel()) campoFoco = 4;
           else if (ajustes_menu_topo()) sair = 1;
           else pediuRelogio = 1;
         }
@@ -1786,6 +1843,10 @@ static void busca_atualizar_(float dt, Uint32 agora) {
   animFocoCampo = anim_mola(animFocoCampo, painel == 0 && campoFoco == 1 ? 1.0f : 0.0f, dt, NV_MOLA_FOCO);
   animMic = anim_mola(animMic, painel == 0 && campoFoco == 2 ? 1.0f : 0.0f, dt, NV_MOLA_FOCO);
   animCel = anim_mola(animCel, painel == 0 && campoFoco == 3 ? 1.0f : 0.0f, dt, NV_MOLA_FOCO);
+  animDsc = anim_mola(animDsc, painel == 0 && campoFoco == 4 && !dscAberto ? 1.0f : 0.0f, dt, NV_MOLA_FOCO);
+  dscAnim = anim_politica_reduzida ? (float)dscAberto
+                                      : anim_mola(dscAnim, dscAberto ? 1.0f : 0.0f, dt, NV_MOLA_FOCO);
+  if (dscAberto && dscN == 0 && (Sint32)(agora - dscRecarregaEm) >= 0) dscCarregar();
   if (painel != 1) ctxhold_cancelar(&holdRes);
   else if (ctxhold_passo(&holdRes, agora, 1) && menuNoResultado()) ctxhold_cancelar(&holdRes);
   if (painel == 2 && okPress && !okLongo && segurar_venceu(agora, okDesde ? okDesde : 1, "busca recentes")) {
@@ -2158,9 +2219,21 @@ static void desenhaCampo(Uint32 agora) {
   { int temIme = st_ime_disponivel(), temVoz = st_voz_disponivel(),
         temCel = celb_digitar_disponivel(), temComp = buCelDisponivel();
     float d = c.h - 20.0f, my = c.y + 10.0f;
-    float cx = c.x + c.w - 10.0f - d;
+    float dx = c.x + c.w - 10.0f - d;   // Descobrir: sempre o ultimo
+    float cx = buDescobrirVisivel() ? dx - 10.0f - d : dx;
     float mx = temComp ? cx - 10.0f - d : cx;
-    float fim = temVoz ? mx - 10.0f : temComp ? cx - 10.0f : c.x + c.w;
+    float fim = temVoz ? mx - 10.0f : temComp ? cx - 10.0f
+              : buDescobrirVisivel() ? dx - 10.0f : c.x + c.w;
+    if (buDescobrirVisivel()) {
+      float k = animDsc;
+      GfxRect bd = { dx, my, d, d };
+      if (ponteiro_ativo()) ponteiro_alvo(dx - 4, c.y, d + 14, c.h, focarCampoPonteiro, NULL, 4, 0);
+      buNeutro(bd, d * 0.5f, 0.08f, 1.0f - k);
+      if (k > 0.01f) buPilulaAcento(bd, d * 0.5f, k);
+      { int t = k > 0.5f ? ajustes_tinta_foco() : 220;
+        gfx_icone((GfxRect){ dx + d * 0.27f, my + d * 0.27f, d * 0.46f, d * 0.46f },
+                  "aj_compass", t / 255.0f, t / 255.0f, t / 255.0f, 1.0f); }
+    }
     if ((temIme || buCursorApp()) && animFocoCampo > 0.01f) {
       const float g = gfx_opacidade_grupo;
       gfx_opacidade_grupo = g * animFocoCampo;
@@ -2638,6 +2711,65 @@ static void desenhaFundo(void) {
   gfx_mini_desenhar(&fundoBusca, (GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0, 1);
 }
 
+static void desenhaDescobrir(void) {
+  const float a = dscAnim, g = gfx_opacidade_grupo;
+  const float w = 960.0f, h = 800.0f, padX = 48.0f, linH = 64.0f, linGap = 8.0f;
+  if (a < 0.01f) return;
+  gfx_opacidade_grupo = g * a;
+  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0.0f, 0.0f, 0.0f, 0.62f);
+  float x = (NV_TELA_W - w) * 0.5f, y = (NV_TELA_H - h) * 0.5f + (1.0f - a) * 24.0f;
+  ajustes_ui_ilha((GfxRect){ x, y, w, h }, 38.0f, 0);
+  { TxtLinha t = txt_linha_corta(TXT_HEADLINE, i18n("Descobrir"), BU_TX, w - 2.0f * padX);
+    TxtLinha sub = txt_linha_corta(TXT_ILHA_GENERO,
+        i18n("Escolha o tipo e o catálogo; o gênero fica na grade."), BU_TX, w - 2.0f * padX);
+    txt_desenhar_alpha(t, x + padX, y + 40.0f, 1.0f);
+    txt_desenhar_alpha(sub, x + padX, y + 48.0f + t.h, 0.55f); }
+  ajustes_ui_kicker(i18n("Tipo"), x + padX, y + 150.0f, 1.0f);
+  { float px = x + padX;
+    for (int i = 0; i < 2; i++) {
+      int sel = dscTipo == i, t = sel ? ajustes_tinta_foco() : 235;
+      TxtLinha l = txt_linha(TXT_AJ_SEG, i18n(i ? "Séries" : "Filmes"), t, t, t, 255);
+      GfxRect r = { px, y + 184.0f, l.w + 56.0f, 56.0f };
+      if (sel) buPilulaAcento(r, 28.0f, 1.0f); else buNeutro(r, 28.0f, 0.08f, 1.0f);
+      txt_desenhar_alpha(l, r.x + 28.0f, r.y + (r.h - l.h) * 0.5f, 1.0f);
+      ponteiro_alvo(r.x, r.y, r.w, r.h, NULL, dscPonteiroTipo, i, 0);
+      px += r.w + 12.0f;
+    } }
+  ajustes_ui_kicker(i18n("Catálogo"), x + padX, y + 272.0f, 1.0f);
+  { float topo = y + 306.0f, base = y + h - 84.0f;
+    int vis = (int)((base - topo + linGap) / (linH + linGap));
+    if (vis < 1) vis = 1;
+    if (dscFoco < dscPrim) dscPrim = dscFoco;
+    if (dscFoco >= dscPrim + vis) dscPrim = dscFoco - vis + 1;
+    if (dscPrim < 0) dscPrim = 0;
+    if (dscN == 0) {
+      TxtLinha m = txt_linha_corta(TXT_AJ_SEG, i18n("Nenhum catálogo deste tipo nos addons ativos."),
+                                   BU_TX, w - 2.0f * padX);
+      txt_desenhar_alpha(m, x + padX, topo + 12.0f, 0.6f);
+    }
+    for (int i = dscPrim; i < dscN && i < dscPrim + vis; i++) {
+      GfxRect r = { x + 32.0f, topo + (i - dscPrim) * (linH + linGap), w - 64.0f, linH };
+      int f = i == dscFoco, t = f ? ajustes_tinta_foco() : 240;
+      if (f) buPilulaAcento(r, 32.0f, 1.0f);
+      TxtLinha ad = txt_linha_corta(TXT_ILHA_GENERO, dscCat[i].addon, t, t, t, 255, 260.0f);
+      TxtLinha nm = txt_linha_corta(TXT_AJ_SEG, dscCat[i].nome, t, t, t, 255,
+                                    r.w - 48.0f - ad.w - 24.0f);
+      txt_desenhar_alpha(nm, r.x + 24.0f, r.y + (r.h - nm.h) * 0.5f, 1.0f);
+      txt_desenhar_alpha(ad, r.x + r.w - 24.0f - ad.w, r.y + (r.h - ad.h) * 0.5f, f ? 0.85f : 0.5f);
+      ponteiro_alvo(r.x, r.y, r.w, r.h, dscPonteiroFoco, dscPonteiroAbrir, i, 0);
+    }
+    if (dscPrim > 0 || dscPrim + vis < dscN) {
+      char pos[32];
+      snprintf(pos, sizeof pos, "%d / %d", dscFoco + 1, dscN);
+      TxtLinha pl = txt_linha(TXT_ILHA_GENERO, pos, BU_TX);
+      txt_desenhar_alpha(pl, x + w - padX - pl.w, y + 150.0f, 0.5f);
+    } }
+  { const char *ks[3] = { "OK", "\xe2\x86\x90\xe2\x86\x92", "Voltar" };
+    const char *ls[3] = { "Abrir", "Trocar tipo", "Fechar" };
+    plrui_dicas(ks, ls, 3, x + padX, y + h - 42.0f, 0, 1.0f); }
+  gfx_opacidade_grupo = g;
+}
+
 static void busca_desenhar_(Uint32 agora) {
   buInterfaceAtualizar();
 #ifdef NV_TOUCH_UI
@@ -2657,7 +2789,7 @@ static void busca_desenhar_(Uint32 agora) {
     const char *ks[3], *ls[3];
     int nD = 0;
     if (painel == 0) {
-      ks[nD] = "OK"; ls[nD++] = "Digitar";
+      ks[nD] = "OK"; ls[nD++] = campoFoco == 4 ? "Descobrir" : "Digitar";
       if (nFil > 0 || recentesVisiveis()) { ks[nD] = "\xe2\x86\x92"; ls[nD++] = "Resultados"; }
       ks[nD] = "Voltar"; ls[nD++] = "Fechar";
     } else if (painel == 2) {
@@ -2678,6 +2810,7 @@ static void busca_desenhar_(Uint32 agora) {
     gfx_icone((GfxRect){ b.x + 18, b.y + 18, 28, 28 }, "aj_search", 1, 1, 1, 1);
     ponteiro_alvo(b.x, b.y, b.w, b.h, NULL, buscarNovamente, 0, 0);
   }
+  desenhaDescobrir();
 }
 
 void busca_evento(const SDL_Event *e) { TXT_INI(); busca_evento_(e); TXT_FIM(); }
